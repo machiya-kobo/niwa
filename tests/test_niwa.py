@@ -2322,7 +2322,7 @@ class SigninTest(unittest.TestCase):
         cookie = self.cookie()
         body = call("GET", "/", {"Cookie": cookie})[2]
         self.assertIn('<meta name="machiya-prefs" content="/api/prefs">', body)
-        self.assertIn('class="iconbtn who" href="/settings#account" title="Signed in as owner"', body)
+        self.assertIn('class="iconbtn who" href="/settings" title="Signed in as owner"', body)   # vaultkit 0.42.1: Settings at its top
         settings = call("GET", "/settings", {"Cookie": cookie})[2]
         self.assertIn('<h2 id="account">Account</h2>', settings)
         st, headers, body = call("GET", "/", {"Accept": "text/html"})              # the 401 page: nobody to sync
