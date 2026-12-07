@@ -3222,6 +3222,126 @@ class PublicGardenTest(unittest.TestCase):
         self.assertEqual(niwa.PUBLIC_PORT, 0)                                       # off unless set
 
 
+class PublicCopyTest(unittest.TestCase):
+    """What a visitor reads, rendered from the sample vault: the public pages' own words (the intro, headings, labels,
+    the footer), the feed's description and the Gemini and Gopher front pages. A visitor has no vault and doesn't
+    know the stack, so the copy never says "vault", credits itself ("Built with", "Powered by"), shows an emoji or
+    uses the marketing words machiya's docs/voice.md bans. The notes' own text (a body, a summary) is the owner's
+    writing and is left out. The desk and Settings are the owner's and aren't checked."""
+    BANNED = re.compile(r"\bvault|\bbuilt with\b|\bpowered by\b|\b(?:seamless|effortless|powerful|empower|unlock|supercharge)",
+                        re.I)
+    EMOJI = re.compile("[\U0001F000-\U0001FAFF☀-➿⬀-⯿️]")
+    SKIP = {"nbody", "snippet"}           # a note's body and its summary: the owner's words
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        vault = os.path.join(cls.tmp, "vault")
+        subprocess.run([os.path.join(HERE, "..", "tools", "demo-vault"), vault], check=True, capture_output=True)
+        g = niwa.Garden(vault, "personal", niwa.state)
+        g.deny, g.links, g.konbini, g.nogon = niwa.garden.deny, niwa.garden.links, niwa.garden.konbini, None
+        g.revision = git(vault, "rev-parse", "HEAD").strip()
+        g._apply_private()
+        cls.sample = g
+        cls.server = niwa.ThreadingHTTPServer(("127.0.0.1", 0), niwa.make_public_handler())
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def setUp(self):
+        self.patches = [mock.patch.object(niwa, "garden", self.sample),
+                        mock.patch.object(niwa, "GARDEN_URL", "https://garden.example")]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+
+    def page(self, path):
+        url = "http://127.0.0.1:%d%s" % (self.server.server_address[1], path)
+        with urllib.request.urlopen(url, timeout=10) as r:
+            return r.read().decode("utf-8")
+
+    def words(self, page):
+        """The page's own visible words and labels (text, title, alt, aria-label, placeholder), without scripts,
+        styles or the notes' own text."""
+        from html.parser import HTMLParser
+        skip, out = self.SKIP, []
+
+        class Words(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.stack = []          # one flag per open element: is it hidden?
+
+            def handle_starttag(self, tag, attrs):
+                a = dict(attrs)
+                hidden = bool(skip & set((a.get("class") or "").split())) or tag in ("script", "style")
+                if not any(self.stack) and not hidden:
+                    out.extend(a[k] for k in ("title", "alt", "aria-label", "placeholder") if a.get(k))
+                if tag not in PublicCopyTest.VOID:
+                    self.stack.append(hidden)
+
+            def handle_endtag(self, tag):
+                if tag not in PublicCopyTest.VOID and self.stack:
+                    self.stack.pop()
+
+            def handle_data(self, data):
+                if not any(self.stack):
+                    out.append(data)
+
+        Words().feed(page)
+        return " ".join(" ".join(out).split())
+
+    def assertClean(self, text, where):
+        self.assertIsNone(self.BANNED.search(text), (where, self.BANNED.findall(text), text[:300]))
+        self.assertEqual(self.EMOJI.findall(text), [], where)
+
+    def test_the_checks_catch_what_they_are_for(self):
+        for bad in ("Notes from the vault", "Built with Niwa", "Powered by Machiya", "A seamless garden", "Unlock it",
+                    "Grow \U0001F331", "Sun ☀️"):
+            with self.assertRaises(AssertionError, msg=bad):
+                self.assertClean(bad, bad)
+        self.assertEqual(self.words('<p>Hi <div class="nbody"><p>my vault</p><img alt="x"></div> there</p>'), "Hi there")
+        with mock.patch.object(niwa.gmodern, "INTRO", "Notes from the vault."):    # the intro is chrome, not a note
+            self.assertIn("vault", self.words(self.page("/")))
+
+    def test_the_public_pages_speak_to_a_visitor(self):
+        notes = self.sample.published()
+        self.assertGreater(len(notes), 5)                                   # the sample vault's garden, not an empty one
+        paths = ["/", "/?type=map", "/?type=project", "/tags", "/stream", "/search", "/search?q=lantern",
+                 "/search?q=zzzz", "/nowhere"]
+        paths += ["/t/" + urllib.parse.quote(t) for t, _ in self.sample.tags()]
+        paths += ["/n/" + urllib.parse.quote(n.slug) for n in notes]
+        for path in paths:
+            try:
+                html = self.page(path)
+            except urllib.error.HTTPError as err:                          # the 404 page is a page too
+                html = err.read().decode("utf-8")
+            self.assertClean(self.words(html), path)
+        home = self.words(self.page("/"))
+        self.assertIn("Notes, shared as they grow.", home)                  # no Garden.md in the sample: the default
+        for label in ("RSS", "Gemini", "Gopher"):
+            self.assertIn(label, home)                                      # the footer is checked too
+
+    def test_the_feed_gemini_and_gopher_front_pages_speak_to_a_visitor(self):
+        import xml.etree.ElementTree as ET
+        channel = ET.fromstring(self.page("/feed.xml")).find("channel")
+        self.assertEqual(channel.findtext("description"), "Notes, shared as they grow.")
+        self.assertClean(" ".join([channel.findtext("title")] + [i.findtext("title") for i in channel.findall("item")]),
+                         "feed")
+        gemini = SweepFixesTest.gemini("/")
+        self.assertIn("Notes, shared as they grow.", gemini)
+        self.assertClean(gemini, "gemini /")
+        gopher = SweepFixesTest.gopher("")
+        self.assertIn("Notes, shared as they grow.", gopher)
+        self.assertClean(gopher, "gopher menu")
+
+
 class DeskTest(unittest.TestCase):
     """The owner's home is the desk: the notes to plant (the Queue's first few), the notes to tend, and what is left
     before the garden goes public. The garden's home as visitors see it is /visit."""
