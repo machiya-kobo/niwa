@@ -671,7 +671,7 @@ class ReleaseDefaultsTest(unittest.TestCase):
         out = subprocess.run([sys.executable, "-c", "import gmodern; print(gmodern.INTRO)"], cwd=self.APP, capture_output=True, text=True,
                              check=True, env={**{k: v for k, v in os.environ.items() if not k.startswith("NIWA_")}, "NIWA_INTRO": " My <b>notes</b> & more "})
         self.assertEqual(out.stdout.strip(), "My <b>notes</b> & more")
-        self.assertEqual(niwa.gmodern.INTRO, "Notes from the vault, shared as they grow.")      # the suite sets no NIWA_INTRO
+        self.assertEqual(niwa.gmodern.INTRO, "Notes, shared as they grow.")      # the suite sets no NIWA_INTRO
         old_intro, old_text = niwa.garden.intro, niwa.gmodern.INTRO
         try:
             niwa.garden.intro = lambda base: ""                                                 # no published Garden.md
@@ -1564,7 +1564,7 @@ class HardeningTest(unittest.TestCase):
         saved = niwa.garden.notes.pop("Garden.md")
         try:
             self.assertEqual(smallweb.intro_gemtext(niwa.garden), niwa.gmodern.INTRO)       # else NIWA_INTRO
-            self.assertEqual(smallweb.intro_gemtext(niwa.garden), "Notes from the vault, shared as they grow.")
+            self.assertEqual(smallweb.intro_gemtext(niwa.garden), "Notes, shared as they grow.")
         finally:
             niwa.garden.notes["Garden.md"] = saved
         import socket

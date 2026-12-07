@@ -22,7 +22,7 @@ What a normal install sets. Everything else has a default that works.
 | `NIWA_QUEUE_FOLDERS` | — | folders (comma-separated, e.g. `Garden`) the Queue and the desk's Plant list notes from, plus held-back notes and anything an agent suggested. Unset: every unpublished note. See [Writing for the garden](writing.md) |
 | `NIWA_LONG_WORDS` | `800` | a note over this many words (the part you publish) gets a "long" warning; the publish button then says "Publish with 1 warning". `0` turns it off |
 | `NIWA_ARCHIVE` | `wayback` | `wayback` asks the Wayback Machine for a snapshot of each link in the published notes (it sends those URLs to archive.org): a live link gets an "archive.org" link beside it, and a dead link points at its snapshot, on the web, Gemini and Gopher. `none` never contacts archive.org; links are still checked for life and snapshots already recorded still show. Any other value counts as `none`, with a startup warning |
-| `NIWA_INTRO` | `Notes from the vault, shared as they grow.` | the landing page's intro while no `Garden.md` is published, on the web, Gemini and Gopher: plain text (HTML-escaped), one line. Publish `Garden.md` to write your own (Gemini and Gopher show it too) |
+| `NIWA_INTRO` | `Notes, shared as they grow.` | the landing page's intro while no `Garden.md` is published, on the web, Gemini and Gopher: plain text (HTML-escaped), one line. Publish `Garden.md` to write your own (Gemini and Gopher show it too) |
 | `TZ` | `UTC` | the time zone for the stream's days and "this week" counts, e.g. `Europe/Berlin` |
 
 ## Advanced

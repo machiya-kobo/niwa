@@ -29,7 +29,7 @@ from vaultkit.vault import CALLOUT_RE, EMBED_RE, IMAGE_EXT, MDIMG_RE, Vault     
 
 # The landing page's intro while no Garden.md is published, on the web, gemini and gopher: NIWA_INTRO (plain text,
 # HTML-escaped when shown), else this.
-DEFAULT_INTRO = "Notes from the vault, shared as they grow."
+DEFAULT_INTRO = "Notes, shared as they grow."
 INTRO = os.environ.get("NIWA_INTRO", "").strip() or DEFAULT_INTRO
 
 # Pre-publish scan
