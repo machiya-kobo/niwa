@@ -123,7 +123,9 @@ def note(ctx, base, g, n, cards, checks=None):
     card = cards.get(n.rel)
     tags = " ".join('<a class="tag" href="%s/t/%s">%s</a>' % (base, quote(t), e(t)) for t in n.tags
                     if t.startswith(("topic/", "area/")) and t != "area/projects")
-    meta = [stage_badge(n.stage), '<span class="ntype">%s</span>' % e(dict(TYPES).get(n.ntype, n.ntype).lower().rstrip("s"))]
+    meta = [stage_badge(n.stage)]
+    if n.ntype != "note":       # a plain note says nothing by its type; a map, project, idea or log does
+        meta.append('<span class="ntype">%s</span>' % e(dict(TYPES).get(n.ntype, n.ntype).lower().rstrip("s")))
     dates = []
     if n.planted:
         dates.append('planted <span title="%s">%s</span>' % (e(n.planted), e(relative(n.planted))))

@@ -3118,6 +3118,12 @@ class PublicGardenTest(unittest.TestCase):
             self.assertIn("<h1>Public lantern</h1>", note)
         self.assertIn('<span class="subtitle">topic/retro</span>', self.get("/t/topic/retro")[2])    # a tag page has no h1
 
+    def test_a_notes_meta_line_names_its_type_only_when_it_says_something(self):
+        for body in (req("/n/Notes/Public%20lantern")[1], self.get("/n/Notes/Public%20lantern")[2]):
+            self.assertNotIn('class="ntype"', body)                            # a plain note: no "note" label
+        self.assertIn('<span class="ntype">map</span>', self.get("/n/MOC/Crafts")[2])
+        self.assertIn('<span class="ntype">project</span>', req("/n/Projects/Lantern")[1])
+
     def test_the_installed_apps_back_button_shortens_the_title_so_the_one_row_header_holds(self):
         """machiya.css caps .topbar > .subtitle at clamp(96px, 14vw, 320px) from 1100px; niwa.js prepends a 36px back
         button in an installed app (and it takes a 16px gap with a -8px margin), so niwa.css takes 44px off the cap there."""
