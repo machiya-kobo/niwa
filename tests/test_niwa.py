@@ -3094,7 +3094,7 @@ class PublicGardenTest(unittest.TestCase):
     def test_the_header_keeps_the_markup_machiya_css_lays_out_as_one_row(self):
         """From 1100px machiya.css makes .topbar's children the header's own items (display: contents) and seats the
         .searchrow between the tabs and the tools, and caps .topbar > .subtitle: the owner's header and the public one
-        (empty tools) both need that shape, and the subtitle a note's title."""
+        (empty tools) both need that shape, and the subtitle a tag page's tag (a note's h1 names it, so no subtitle)."""
         for path in ("/", "/n/Notes/Public%20lantern", "/search?q=lantern"):
             for who, body in (("owner", req(path)[1]), ("public", self.get(path)[2])):
                 head = body[body.index('<header class="top">'):body.index("</header>")]
@@ -3111,8 +3111,12 @@ class PublicGardenTest(unittest.TestCase):
             self.assertNotIn(gone, head)
         owner = req("/")[1]
         self.assertIn('class="iconbtn gear"', owner[owner.index('<header class="top">'):owner.index("</header>")])
-        note = self.get("/n/Notes/Public%20lantern")[2]
-        self.assertIn('<span class="subtitle">Public lantern</span>', note[note.index('<header class="top">'):])
+        for note in (req("/n/Notes/Public%20lantern")[1], self.get("/n/Notes/Public%20lantern")[2]):
+            head = note[note.index('<header class="top">'):note.index("</header>")]
+            self.assertNotIn('class="subtitle"', head)                          # the h1 names the note, once
+            self.assertEqual(note.count(">Public lantern</"), 1)
+            self.assertIn("<h1>Public lantern</h1>", note)
+        self.assertIn('<span class="subtitle">topic/retro</span>', self.get("/t/topic/retro")[2])    # a tag page has no h1
 
     def test_the_installed_apps_back_button_shortens_the_title_so_the_one_row_header_holds(self):
         """machiya.css caps .topbar > .subtitle at clamp(96px, 14vw, 320px) from 1100px; niwa.js prepends a 36px back

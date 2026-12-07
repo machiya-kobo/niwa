@@ -198,7 +198,7 @@ def note(ctx, base, g, n, cards, checks=None):
             '<p class="nmeta">%s<br>%s</p></header><div class="nbody is-garden">%s</div></article>%s%s</main>'
             % ("" if public else banner, heading, " &middot; ".join(meta), tags, body, "".join(rel_links), tend))
     pin = modern.house.OFFLINE_PIN if n.fm.get("offline") is True else ""       # offline: true -> kept for good
-    return gpage(ctx, base, n.title, top(ctx, base, "", n.title) + main, "", pin)
+    return gpage(ctx, base, n.title, top(ctx, base, "") + main, "", pin)        # the h1 names the note: no subtitle
 
 
 def highlight(html, hits):
