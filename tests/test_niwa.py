@@ -758,7 +758,7 @@ class NogonSignInTest(unittest.TestCase):
         import ipaddress
         self.helper.down = True
         self.assertEqual(niwa.TRUSTED_PROXIES, ())
-        niwa.NOGON_AUTH.trusted = (ipaddress.ip_network("10.210.4.2/32"),)
+        niwa.NOGON_AUTH.trusted = (ipaddress.ip_network("192.0.2.10/32"),)
         self.assertEqual(as_("/", dict(self.LOGIN, **self.PAGE))[0], 503)          # the peer is 127.0.0.1: not the proxy
         niwa.NOGON_AUTH.trusted = (ipaddress.ip_network("127.0.0.0/8"),)
         self.assertEqual(as_("/", dict(self.LOGIN, **self.PAGE))[0], 200)
@@ -815,7 +815,7 @@ class NogonSignInTest(unittest.TestCase):
         self.assertEqual(as_("/", self.PAGE)[0], 503)                   # no tailnet login: nobody
         self.assertEqual(as_("/", dict(self.PAGE, **{"Tailscale-User-Login": "other@test"}))[0], 403)
         self.assertEqual(as_("/api/suggestions", self.LOGIN)[0], 200)
-        with mock.patch.object(niwa, "TRUSTED_PROXIES", niwa.trusted_proxies("10.210.4.2/32")):
+        with mock.patch.object(niwa, "TRUSTED_PROXIES", niwa.trusted_proxies("192.0.2.10/32")):
             self.assertEqual(as_("/", dict(self.LOGIN, **self.PAGE))[0], 503)    # not from the proxy: no fallback login
         with mock.patch.object(niwa, "TRUSTED_PROXIES", niwa.trusted_proxies("127.0.0.0/8")):
             self.assertEqual(as_("/", dict(self.LOGIN, **self.PAGE))[0], 200)    # from the proxy: as before
@@ -2038,9 +2038,9 @@ class IdentityTest(unittest.TestCase):
             self.assertEqual(as_("/", {"Remote-User": "owner"})[0], 200)
             self.assertEqual(as_("/", {"Remote-User": "mallory"})[0], 403)
             self.assertEqual(as_("/", self.OWNER)[0], 401)                     # Tailscale's header means nothing here
-            with mock.patch.object(niwa, "TRUSTED_PROXIES", niwa.trusted_proxies("10.210.4.2")):
+            with mock.patch.object(niwa, "TRUSTED_PROXIES", niwa.trusted_proxies("192.0.2.10")):
                 self.assertEqual(as_("/", {"Remote-User": "owner"})[0], 401)   # not from the proxy: anonymous
-            with mock.patch.object(niwa, "TRUSTED_PROXIES", niwa.trusted_proxies("10.210.4.2,127.0.0.1")):
+            with mock.patch.object(niwa, "TRUSTED_PROXIES", niwa.trusted_proxies("192.0.2.10,127.0.0.1")):
                 self.assertEqual(as_("/", {"Remote-User": "owner"})[0], 200)
         finally:
             niwa.IDENTITY = saved
@@ -2064,7 +2064,7 @@ class IdentityTest(unittest.TestCase):
         r = run(NIWA_BIND="0.0.0.0", NIWA_BIND_BEHIND_PROXY="1")              # the flag can't tell the proxy from a neighbor
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("NIWA_TRUSTED_PROXIES", r.stderr)
-        r = run(NIWA_BIND="0.0.0.0", NIWA_TRUSTED_PROXIES="10.210.4.2/32")
+        r = run(NIWA_BIND="0.0.0.0", NIWA_TRUSTED_PROXIES="192.0.2.10/32")
         self.assertEqual(r.returncode, 0, r.stderr)
         r = run(NIWA_BIND="127.0.0.1", NIWA_AUTH="header")                     # header mode names its header
         self.assertNotEqual(r.returncode, 0)
@@ -2753,7 +2753,7 @@ class PublicBindTest(unittest.TestCase):
         r = self.run_niwa(NIWA_USERS="owner@test", NIWA_BIND="0.0.0.0", NIWA_BIND_BEHIND_PROXY="1")
         self.assertNotEqual(r.returncode, 0)                                        # the flag alone can't tell the proxy
         self.assertIn("NIWA_TRUSTED_PROXIES", r.stderr)
-        r = self.run_niwa(NIWA_USERS="owner@test", NIWA_BIND="0.0.0.0", NIWA_TRUSTED_PROXIES="10.210.4.2/32")
+        r = self.run_niwa(NIWA_USERS="owner@test", NIWA_BIND="0.0.0.0", NIWA_TRUSTED_PROXIES="192.0.2.10/32")
         self.assertEqual((r.returncode, r.stdout.strip().splitlines()[-1]), (0, "tailscale 0.0.0.0"), r.stderr)
         for bind in ("127.0.0.1", "::1", "localhost"):
             r = self.run_niwa(NIWA_USERS="owner@test", NIWA_BIND=bind)
@@ -2768,7 +2768,7 @@ class PublicBindTest(unittest.TestCase):
         self.assertIn("NIWA_TRUSTED_PROXIES", r.stderr)
         r = self.run_niwa(NIWA_BIND="0.0.0.0", NIWA_AUTH_FALLBACK="tailscale", NIWA_BIND_BEHIND_PROXY="1", **self.NOGON)
         self.assertNotEqual(r.returncode, 0)
-        r = self.run_niwa(NIWA_BIND="0.0.0.0", NIWA_TRUSTED_PROXIES="10.210.4.2", **self.NOGON)
+        r = self.run_niwa(NIWA_BIND="0.0.0.0", NIWA_TRUSTED_PROXIES="192.0.2.10", **self.NOGON)
         self.assertEqual(r.returncode, 0, r.stderr)
         r = self.run_niwa(NIWA_BIND="0.0.0.0", NIWA_AUTH_FALLBACK="none", NIWA_AUTH_URL="http://nogon-login:8081", **self.NOGON)
         self.assertEqual(r.returncode, 0, r.stderr)                                 # no header is believed
@@ -2897,16 +2897,16 @@ class TrustedProxiesTest(unittest.TestCase):
     def test_parse_and_match(self):
         self.assertEqual(niwa.trusted_proxies(None), ())
         self.assertEqual(niwa.trusted_proxies(" , "), ())
-        nets = niwa.trusted_proxies("10.210.4.2/32, 10.220.0.0/24,fd00::1")
-        self.assertEqual([str(n) for n in nets], ["10.210.4.2/32", "10.220.0.0/24", "fd00::1/128"])
-        for bad in ("10.210.4.2/33", "proxy", "10.210.4.2 10.210.4.3"):
+        nets = niwa.trusted_proxies("192.0.2.10/32, 10.220.0.0/24,fd00::1")
+        self.assertEqual([str(n) for n in nets], ["192.0.2.10/32", "10.220.0.0/24", "fd00::1/128"])
+        for bad in ("192.0.2.10/33", "proxy", "192.0.2.10 192.0.2.11"):
             with self.assertRaises(SystemExit):
                 niwa.trusted_proxies(bad)
-        self.assertTrue(niwa.peer_trusted("10.210.4.2", nets))
+        self.assertTrue(niwa.peer_trusted("192.0.2.10", nets))
         self.assertTrue(niwa.peer_trusted("10.220.0.77", nets))
-        self.assertTrue(niwa.peer_trusted("::ffff:10.210.4.2", nets))            # an IPv4-mapped peer
+        self.assertTrue(niwa.peer_trusted("::ffff:192.0.2.10", nets))            # an IPv4-mapped peer
         self.assertTrue(niwa.peer_trusted("fd00::1", nets))
-        self.assertFalse(niwa.peer_trusted("10.210.4.3", nets))
+        self.assertFalse(niwa.peer_trusted("192.0.2.11", nets))
         self.assertFalse(niwa.peer_trusted("", nets))
         self.assertTrue(niwa.peer_trusted("203.0.113.9", ()))                    # unset: everyone, as before
         self.assertEqual(niwa.TRUSTED_PROXIES, ())                              # the suite runs without it
@@ -2914,7 +2914,7 @@ class TrustedProxiesTest(unittest.TestCase):
 
     def test_the_owner_gate_ignores_an_untrusted_peers_login(self):
         self.assertEqual(req("/")[0], 200)                                      # unset: the header counts
-        with mock.patch.object(niwa, "TRUSTED_PROXIES", niwa.trusted_proxies("10.210.4.2/32")):
+        with mock.patch.object(niwa, "TRUSTED_PROXIES", niwa.trusted_proxies("192.0.2.10/32")):
             self.assertEqual(req("/")[0], 403)                                  # 127.0.0.1 isn't the proxy
             self.assertEqual(req("/publish", {"rel": "Notes/Paper lanterns.md", "on": "1", "confirm": "1"})[0], 403)
             self.assertEqual(json.loads(req("/api/status")[1])["auth"], niwa.AUTH)   # open routes still answer

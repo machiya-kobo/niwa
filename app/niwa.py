@@ -148,7 +148,7 @@ def trusted_proxies(value):
         try:
             out.append(ipaddress.ip_network(part, strict=False))
         except ValueError:
-            raise SystemExit("niwa: NIWA_TRUSTED_PROXIES: %r is not an address or network (like 10.210.4.2/32)" % part)
+            raise SystemExit("niwa: NIWA_TRUSTED_PROXIES: %r is not an address or network (like 192.0.2.10/32)" % part)
     return tuple(out)
 
 
@@ -170,7 +170,7 @@ def need_trusted_proxies(what, bind, proxies):
     to start without NIWA_TRUSTED_PROXIES there."""
     if not proxies and not identity.is_loopback(bind):
         raise SystemExit("niwa: %s trusts a login header, so on %r it needs NIWA_TRUSTED_PROXIES, the proxy's address "
-                         "(like 10.210.4.2/32): NIWA_BIND_BEHIND_PROXY can't tell the proxy from another container on "
+                         "(like 192.0.2.10/32): NIWA_BIND_BEHIND_PROXY can't tell the proxy from another container on "
                          "the same network. Or listen on 127.0.0.1 behind the proxy" % (what, bind))
 
 
