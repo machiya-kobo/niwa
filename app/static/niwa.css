@@ -74,7 +74,7 @@ mark.found-error { background: color-mix(in srgb, var(--red) 28%, transparent); 
 .dentry .utext { color: var(--fg2); margin-left: 6px; }
 .words { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
 .words.long { color: var(--orange); }
-ul.checks b { text-transform: uppercase; font-size: var(--fs-xs); letter-spacing: .04em; }
+ul.checks b { font-size: var(--fs-xs); }
 ul.checks { list-style: none; padding: 0; margin: 0 0 10px; width: 100%; font-size: var(--fs-s); }
 .chk-ok { --chip: var(--green); } .chk-warn { --chip: var(--orange); } .chk-err, .chk-error { --chip: var(--red); } .chk-info { --chip: var(--muted); }
 ul.checks li { color: var(--chip); }

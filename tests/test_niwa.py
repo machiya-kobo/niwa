@@ -2576,6 +2576,8 @@ class SimplerPagesTest(unittest.TestCase):
             self.assertIn('<mark class="found found-error">10.0.0.12</mark>', page)      # in the text, in full
             self.assertIn('<mark class="found found-warn">me@example.com</mark>', page)
             self.assertIn("LAN or tailnet address: ", page)
+            self.assertIn('<li class="chk-error"><b>Error</b>: LAN or tailnet address: ', page)    # sentence case, not CSS caps
+            self.assertIn('<li class="chk-warn"><b>Warning</b>: email address: ', page)
             self.assertIn("Publish with 1 error and 1 warning", page)
             self.assertNotIn("Publish anyway", page)
             ack = re.search(r'name="ack" value="([0-9a-f]{64})"', page).group(1)
@@ -2587,6 +2589,9 @@ class SimplerPagesTest(unittest.TestCase):
             niwa.sync.commit()
         _, clean = req("/n/Notes/Chochin%20folding")
         self.assertNotIn('class="found', clean)
+        with open(os.path.join(os.path.dirname(__file__), "..", "app", "static", "niwa.css")) as f:
+            rule = re.search(r"ul\.checks b \{([^}]*)\}", f.read()).group(1)
+        self.assertNotIn("uppercase", rule)                                 # the labels read as written
 
     def test_the_queue_reviews_with_a_link_and_publishes_clean_notes_with_a_button(self):
         path = write_note("Notes/Risky three.md", "---\ntitle: Risky three\n---\nThe NAS is at 10.0.0.13.\n")

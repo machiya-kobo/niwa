@@ -237,6 +237,9 @@ def words_badge(g, n):
     return '<span class="words%s">%s</span>' % (" long" if long else "", e(words_label(g, n)))
 
 
+CHECK_LABEL = {"error": "Error", "warn": "Warning", "info": "Info"}       # a finding's severity, in sentence case
+
+
 def publish_form(ctx, base, n, checks=None, ack="", hits=()):
     """ack: the digest of the scan's errors shown here (garden.hold_digest): the button acknowledges exactly
     those, so a finding added since holds the note back again. hits: garden.scan_hits(), shown in full."""
@@ -244,9 +247,9 @@ def publish_form(ctx, base, n, checks=None, ack="", hits=()):
     if checks:
         scan = {label for _, label, _ in hits}
         rows = ['<li class="chk-%s"><b>%s</b>: %s: %s</li>' % (
-            sev, sev, e(label), ", ".join('<mark class="found found-%s">%s</mark>' % (sev, e(t)) for t in texts))
+            sev, CHECK_LABEL.get(sev, sev), e(label), ", ".join('<mark class="found found-%s">%s</mark>' % (sev, e(t)) for t in texts))
             for sev, label, texts in hits]
-        rows += ['<li class="chk-%s"><b>%s</b>: %s</li>' % (sev, sev, e(msg)) for sev, msg in checks
+        rows += ['<li class="chk-%s"><b>%s</b>: %s</li>' % (sev, CHECK_LABEL.get(sev, sev), e(msg)) for sev, msg in checks
                  if not any(msg.startswith(label) for label in scan)]
         warn = '<ul class="checks">%s</ul>' % "".join(rows)
     if n.published:
