@@ -3,6 +3,18 @@
 Niwa follows [SemVer](https://semver.org). Before 1.0, a new feature, a changed default or setting, or a changed API
 field is a minor bump, and a fix or wording change is a patch. Settings are listed in the README.
 
+## 0.21.0
+
+The public garden speaks to a visitor, who has no vault and doesn't know the stack.
+
+- **A new default intro:** `NIWA_INTRO` defaults to "Notes, shared as they grow." (was "Notes from the vault, shared as they grow."). It shows on the home page, the feed's description, Gemini and Gopher while no `Garden.md` is published.
+- **A note's title shows once.** The header's subtitle no longer repeats the note's heading.
+- **A plain note's meta line drops "note".** Maps, projects, ideas and logs still name their type.
+- **Scan findings read "Error", "Warning" and "Info"**, in sentence case, not in capitals.
+- **A test reads the public copy** the way a visitor does: the sample vault's public pages, the feed, and the Gemini and Gopher front pages. It fails on "vault", "Built with", "Powered by", an emoji or a word machiya's `docs/voice.md` bans.
+- vaultkit 0.41.0 → 0.43.0. The footer's status dot shows only when the sync is stale or down. "Part of Machiya" links to the project's site from the public garden. The person button opens Settings at its top. The old Hister sign-in module is gone.
+- Base image re-pinned: python:3.13-slim at its current digest (security fixes in the base layers).
+
 ## 0.20.0
 
 Hister is now Nogon: the rename's stage 3 (the owner, 2026-11-19: rename everything Machiya calls Hister). Niwa reads only the new names now.
