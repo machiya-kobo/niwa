@@ -3,6 +3,11 @@
 Niwa follows [SemVer](https://semver.org). Before 1.0, a new feature, a changed default or setting, or a changed API
 field is a minor bump, and a fix or wording change is a patch. Settings are listed in the README.
 
+## 0.21.1
+
+- The example address in `NIWA_TRUSTED_PROXIES` errors and in the settings docs is a documentation address (`192.0.2.10/32`).
+- vaultkit 0.43.0 → 0.43.1: the same in its own address errors.
+
 ## 0.21.0
 
 The public garden speaks to a visitor, who has no vault and doesn't know the stack.
