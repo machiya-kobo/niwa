@@ -722,7 +722,7 @@ def blog_publish_page(ctx, base, post, found=(), refused="", done=""):
             'held for its approval.</p>%s<div class="qacts">%s%s</div>'
             % (e(post.path), check, blog_publish_form(base, post, confirm=True), back))
     return gpage(ctx, base, "Publish", top(ctx, base, "blog") + '<main class="garden blog"><section class="blogconfirm">'
-                 '<div class="card"><h2>%s</h2>%s</div></section></main>' % (title, body), "blog")
+                 '<div class="card blogrow"><h2>%s</h2>%s</div></section></main>' % (title, body), "blog")
 
 
 def today():
