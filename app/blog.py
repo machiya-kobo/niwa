@@ -1,4 +1,4 @@
-"""The blog: a second source Niwa reads and never writes (Machiya's docs/contracts/blog.md).
+"""The blog: a second source Niwa reads (Machiya's docs/contracts/blog.md).
 
 The blog is a Jekyll repository that is also an Obsidian vault. Niwa keeps a bare clone of it (NIWA_BLOG_REPO_DIR) and
 fetches two branches as often as it polls the vault: `main` (what the author writes, drafts included) and `publish` (what
@@ -11,9 +11,12 @@ the public host serves). Every post's state comes from the files in those two tr
   live           _posts/YYYY-MM-DD-<slug>.md (or .html) with no `published: false`
 
 Read-only by construction: the clone is bare (no working tree to commit from), its push URL is a dead end, and every git
-call goes through BlogRepo.git, which runs only the read verbs in READ_ONLY_GIT. Niwa never edits the blog, never
-commits to it and never pushes it. The deploy key (NIWA_BLOG_SSH_KEY_FILE) is the clone's own core.sshCommand; the
-vault's GIT_SSH_COMMAND is dropped from these calls, since git would let it win.
+call goes through BlogRepo.git, which runs only the read verbs in READ_ONLY_GIT. Nothing here edits the blog, commits
+to it or pushes it. The deploy key (NIWA_BLOG_SSH_KEY_FILE) is the clone's own core.sshCommand; the vault's
+GIT_SSH_COMMAND is dropped from these calls, since git would let it win.
+
+Niwa's one write, the owner's Publish on a draft, is blogpublish.py's, with its own key (NIWA_BLOG_WRITE_KEY_FILE) and
+its own verbs; it reads through this clone and writes nothing into it.
 """
 import datetime
 import os
@@ -158,8 +161,8 @@ def text_of(value):
 class Post:
     """One post or draft as the Blog tab shows it."""
 
-    def __init__(self, path, text, state, title, date, slug, fm, parsed):
-        self.path, self.text, self.state = path, text, state
+    def __init__(self, path, text, state, title, date, slug, fm, parsed, blob=""):
+        self.path, self.text, self.state, self.blob = path, text, state, blob     # blob: its sha on main
         self.title, self.date, self.slug = title, date, slug
         self.fm, self.parsed = fm, parsed
         self.category = text_of(fm.get("category"))
@@ -175,7 +178,7 @@ class Post:
         return "<Post %s %s>" % (self.state, self.path)
 
 
-def classify(path, text, on_publish, today=None):
+def classify(path, text, on_publish, today=None, blob=""):
     """A Post for a file in main's tree, or None when it isn't a post or draft Niwa lists."""
     name = path.rsplit("/", 1)[-1]
     if CONFLICT_COPY.search(name):
@@ -191,7 +194,7 @@ def classify(path, text, on_publish, today=None):
             date = (today or datetime.date.today()).isoformat()        # prepare uses its run date
         slug = slugify(text_of(fm.get("slug")) or title)
         state = "ready" if flag(fm, text, True) else "draft"
-        return Post(path, text, state, title, date, slug, fm, parsed)
+        return Post(path, text, state, title, date, slug, fm, parsed, blob)
     if path.startswith(POSTS):
         m = POST_NAME.match(name)
         if not m:
@@ -202,7 +205,7 @@ def classify(path, text, on_publish, today=None):
             state = "unpublishing" if on_publish else "held"
         else:
             state = "live"
-        return Post(path, text, state, title, date, slug, fm, parsed)
+        return Post(path, text, state, title, date, slug, fm, parsed, blob)
     return None
 
 
@@ -299,6 +302,10 @@ class BlogRepo:
 
     def tree(self, sha, prefixes=(POSTS, DRAFTS)):
         """{path: blob sha} of a commit's files under the prefixes."""
+        return {path: blob for path, (_, blob) in self.entries(sha, prefixes).items()}
+
+    def entries(self, sha, prefixes=(POSTS, DRAFTS)):
+        """{path: (mode, blob sha)} of a commit's files under the prefixes."""
         if not sha:
             return {}
         out = {}
@@ -308,8 +315,12 @@ class BlogRepo:
             meta, _, path = entry.partition(b"\t")
             parts = meta.split()
             if len(parts) == 3 and parts[1] == b"blob":
-                out[path.decode("utf-8", "replace")] = parts[2].decode()
+                out[path.decode("utf-8", "replace")] = (parts[0].decode(), parts[2].decode())
         return out
+
+    def raw(self, sha):
+        """A blob's bytes, exactly as git has them (the Publish edit works on these, never on decoded text)."""
+        return self.git("cat-file", "blob", sha)
 
     def blobs(self, shas):
         """{sha: text} for blobs, read once each (git cat-file --batch)."""
@@ -341,7 +352,7 @@ class BlogRepo:
             main = self.tree(self.heads[MAIN])
             published = set(self.tree(self.heads[PUBLISH], (POSTS,)))
             texts = self.blobs(main.values())
-            posts = [classify(path, texts[sha], path in published, today) for path, sha in sorted(main.items())]
+            posts = [classify(path, texts[sha], path in published, today, sha) for path, sha in sorted(main.items())]
             posts = sorted((p for p in posts if p), key=lambda p: (p.date, p.path), reverse=True)
             self._posts, self._posts_key = posts, key
         return posts

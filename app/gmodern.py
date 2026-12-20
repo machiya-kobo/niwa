@@ -620,7 +620,16 @@ def blog_findings(found):
     return chip, '<details class="findings"><summary>What the check found</summary><ul>%s</ul></details>' % items
 
 
-def blog_row(post, line, preview, found, live):
+def blog_publish_form(base, post, confirm=False, label="Publish"):
+    """The Publish button: drafts only, and only with the write key. It posts the draft's path and the blob the page
+    showed, so a draft changed since is refused; without confirm it only asks for the confirmation."""
+    return ('<form class="qpub" method="post" action="%s/blog/publish"><input type="hidden" name="path" value="%s">'
+            '<input type="hidden" name="blob" value="%s">%s<button type="submit">%s</button></form>'
+            % (base, e(post.path), e(post.blob), '<input type="hidden" name="confirm" value="1">' if confirm else "",
+               label))
+
+
+def blog_row(post, line, preview, found, live, base="", publish=False):
     title = e(post.title)
     link = (preview + post.url) if preview else ""
     chips = ['<time datetime="%s">%s</time>' % (e(post.date), e(post.date))]
@@ -631,19 +640,23 @@ def blog_row(post, line, preview, found, live):
     if chip:
         chips.append(chip)
     acts = blog_approval(post) + ('<a class="button" href="%s">Preview</a>' % e(link) if link else "")
+    if publish and post.state == "draft":
+        acts += blog_publish_form(base, post)
     return ('<li class="card qrow blogrow"><div class="qmain"><span class="title">%s</span>%s<div class="meta">%s</div>%s%s</div>'
             '%s</li>' % (title, ('<p class="snippet">%s</p>' % e(post.description)) if post.description else "",
                          "".join(chips), ('<p class="bstate">%s</p>' % line) if line else "", details,
                          ('<div class="qacts">%s</div>' % acts) if acts else ""))
 
 
-def blog_page(ctx, base, blog, preview="", deny=None, links=None, preview_error=""):
+def blog_page(ctx, base, blog, preview="", deny=None, links=None, preview_error="", publish=False):
     """/blog: the blog's drafts and posts by state (Machiya's docs/contracts/blog.md), each with its findings and a
-    preview link. Read only: nothing here writes to the blog. preview_error: why NIWA_BLOG_PREVIEW_URL was ignored."""
+    preview link, and with publish (the write key) a Publish button on each draft. The page itself writes nothing.
+    preview_error: why NIWA_BLOG_PREVIEW_URL was ignored."""
     listed = blog.listed()
-    parts = [top(ctx, base, "blog"), '<main class="garden blog">',
-             '<p class="none">Your blog&rsquo;s drafts and posts, from its <code>main</code> and <code>publish</code> '
-             'branches. Niwa reads them and never changes them.</p>']
+    intro = ("Your blog&rsquo;s drafts and posts, from its <code>main</code> and <code>publish</code> branches. "
+             + ("Publish on a draft sets it to <code>published: true</code> on <code>main</code>. Niwa changes "
+                "nothing else." if publish else "Niwa reads them and never changes them."))
+    parts = [top(ctx, base, "blog"), '<main class="garden blog">', '<p class="none">%s</p>' % intro]
     if preview_error:
         parts.append('<p class="none blogerr">No Preview buttons: <code>NIWA_BLOG_PREVIEW_URL</code> was ignored because '
                      '%s. Fix it and restart Niwa.</p>' % e(preview_error))
@@ -656,7 +669,8 @@ def blog_page(ctx, base, blog, preview="", deny=None, links=None, preview_error=
             continue
         shown += len(posts)
         live = state == "live"
-        rows = "".join(blog_row(p, line, preview, blog_mod.findings(p, deny, links), live) for p in posts)
+        rows = "".join(blog_row(p, line, preview, blog_mod.findings(p, deny, links), live, base, publish)
+                       for p in posts)
         more = ' <span class="seclink">the %d most recent</span>' % blog_mod.LIVE_ROWS if live and len(posts) >= blog_mod.LIVE_ROWS else ""
         parts.append(section('%s <span class="chip">%d</span>%s' % (heading, len(posts), more), "",
                              '<ul class="cards qlist">%s</ul>' % rows, "blog-" + state))
@@ -665,6 +679,37 @@ def blog_page(ctx, base, blog, preview="", deny=None, links=None, preview_error=
                            if not blog.heads.get("main") else "The blog has no drafts or posts."))
     parts.append("</main>")
     return gpage(ctx, base, "Blog", "\n".join(parts), "blog")
+
+
+def blog_publish_page(ctx, base, post, found=(), refused="", done=""):
+    """The Publish button's pages: the confirmation (post is the draft, with its findings), a refusal (refused: why;
+    nothing was written) or what was written (done: the commit). post is a path for the last two."""
+    path = post if isinstance(post, str) else post.path
+    back = '<a class="button quiet" href="%s/blog">Back to the Blog</a>' % base
+    errs = sum(1 for f in found if f[1] == "error")
+    chip, details = blog_findings(found) if found else ("", "")
+    listed = details.replace("<details ", "<details open ") if details else ""
+    if done:
+        title, body = "Published to main", (
+            '<p>Niwa set <code>published: true</code> in <code>%s</code>, commit <code>%s</code> on the blog&rsquo;s '
+            '<code>main</code>. The blog&rsquo;s prepare step makes it a post next, held for its approval.</p>'
+            '<div class="qacts">%s</div>' % (e(path), e(done[:12]), back))
+    elif refused:
+        why = ('<p>Niwa didn&rsquo;t publish <code>%s</code>: %s. Nothing was written.</p>' % (e(path), e(refused)))
+        if errs:
+            why += ('<p>Fix the errors in the draft first. The blog&rsquo;s prepare step would block them '
+                    'anyway.</p>')
+        title, body = "Not Published", why + ('<div class="meta">%s</div>%s' % (chip, listed) if found else "") +             '<div class="qacts">%s</div>' % back
+    else:
+        check = ('<div class="meta">%s</div>%s' % (chip, listed)) if found else \
+            '<p class="meta"><span class="chip chk-ok">Clean</span> The check found nothing.</p>'
+        title, body = "Publish %s?" % e(post.title), (
+            '<p>Niwa sets <code>published: true</code> in <code>%s</code> and commits it to the blog&rsquo;s '
+            '<code>main</code>. Nothing else in the file changes. The blog&rsquo;s prepare step then makes it a post, '
+            'held for its approval.</p>%s<div class="qacts">%s%s</div>'
+            % (e(post.path), check, blog_publish_form(base, post, confirm=True), back))
+    return gpage(ctx, base, "Publish", top(ctx, base, "blog") + '<main class="garden blog"><section class="blogconfirm">'
+                 '<div class="card"><h2>%s</h2>%s</div></section></main>' % (title, body), "blog")
 
 
 def today():

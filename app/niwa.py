@@ -35,6 +35,7 @@ from vaultkit import envfile
 ENV_FILE = envfile.load_for("niwa")
 
 import blog as blog_mod  # noqa: E402
+import blogpublish  # noqa: E402
 import feed  # noqa: E402
 import gmodern  # noqa: E402
 import links as linkrot  # noqa: E402
@@ -452,12 +453,14 @@ links = linkrot.Links(state, garden, backends, enabled=ARCHIVE == "wayback", col
                       nogon=linkrot.NogonBackend(nogon) if nogon else None, nogon_save=NOGON_SAVE)
 garden.links = links
 
-# The blog (NIWA_BLOG_REPO_URL, optional): a second source, read and never written (blog.py). Its own bare clone, its own
-# deploy key, its own link records (blog.sqlite3, beside NIWA_DB), and no archive backend.
+# The blog (NIWA_BLOG_REPO_URL, optional): a second source, read (blog.py). Its own bare clone, its own deploy key, its
+# own link records (blog.sqlite3, beside NIWA_DB), and no archive backend. With NIWA_BLOG_WRITE_KEY_FILE, a second key
+# that may push, the owner's Publish on a draft is Niwa's one write to it (blogpublish.py); without it, no write path.
 BLOG_URL = os.environ.get("NIWA_BLOG_REPO_URL", "").strip()
 BLOG_DIR = os.environ.get("NIWA_BLOG_REPO_DIR", "").strip() or os.path.join(DATA_DIR, "blog.git")
 BLOG_KEY = os.environ.get("NIWA_BLOG_SSH_KEY_FILE", "").strip()
 BLOG_KNOWN_HOSTS = os.environ.get("NIWA_BLOG_SSH_KNOWN_HOSTS", "").strip()
+BLOG_WRITE_KEY = os.environ.get("NIWA_BLOG_WRITE_KEY_FILE", "").strip()
 # NIWA_BLOG_PREVIEW_URL is read only with the blog on, and a bad one turns previews off (BLOG_PREVIEW_ERROR, shown at
 # start and on the Blog tab) instead of stopping Niwa: it only adds Preview links to the owner's Blog tab, so a typo
 # there must never take the garden down. NIWA_BLOG_REPO_URL stays strict (BlogRepo refuses a URL with a password or
@@ -475,6 +478,15 @@ if BLOG_URL:
                                enabled=False)
 else:
     blog, blog_links = None, None
+# Publish is on only with the blog on and a write key Niwa can read; a key it can't read leaves it off (the start line
+# says so, never the path) rather than stopping the garden.
+BLOG_PUBLISH_ERROR = ""
+blog_publisher = None
+if blog is not None and BLOG_WRITE_KEY:
+    if os.path.isfile(BLOG_WRITE_KEY) and os.access(BLOG_WRITE_KEY, os.R_OK):
+        blog_publisher = blogpublish.Publisher(blog, BLOG_WRITE_KEY, BLOG_KNOWN_HOSTS, AUTHOR)
+    else:
+        BLOG_PUBLISH_ERROR = "NIWA_BLOG_WRITE_KEY_FILE isn't a file Niwa can read"
 shell.BLOG = blog is not None
 
 
@@ -485,11 +497,14 @@ def blog_start_line():
         previews = BLOG_PREVIEW or ("off: NIWA_BLOG_PREVIEW_URL ignored, %s" % BLOG_PREVIEW_ERROR if BLOG_PREVIEW_ERROR
                                     else "off")
         ssh = (" with its own key" + (" and known hosts %s" % BLOG_KNOWN_HOSTS if BLOG_KNOWN_HOSTS else "")) if BLOG_KEY \
-            else ("; NIWA_BLOG_SSH_KNOWN_HOSTS is used only with NIWA_BLOG_SSH_KEY_FILE" if BLOG_KNOWN_HOSTS else "")
-        return "niwa: blog %s, read only, cloned into %s%s; previews %s" % (redact(BLOG_URL), BLOG_DIR, ssh, previews)
-    if BLOG_KEY or BLOG_KNOWN_HOSTS or BLOG_PREVIEW_SET:
-        return ("niwa: NIWA_BLOG_SSH_KEY_FILE, NIWA_BLOG_SSH_KNOWN_HOSTS and NIWA_BLOG_PREVIEW_URL are used only with "
-                "NIWA_BLOG_REPO_URL")
+            else ("; NIWA_BLOG_SSH_KNOWN_HOSTS is used only with NIWA_BLOG_SSH_KEY_FILE or NIWA_BLOG_WRITE_KEY_FILE"
+                  if BLOG_KNOWN_HOSTS and not BLOG_WRITE_KEY else "")
+        mode = "Publish on drafts with its own write key" if blog_publisher is not None else \
+            "read only (Publish off: %s)" % BLOG_PUBLISH_ERROR if BLOG_PUBLISH_ERROR else "read only"
+        return "niwa: blog %s, %s, cloned into %s%s; previews %s" % (redact(BLOG_URL), mode, BLOG_DIR, ssh, previews)
+    if BLOG_KEY or BLOG_KNOWN_HOSTS or BLOG_PREVIEW_SET or BLOG_WRITE_KEY:
+        return ("niwa: NIWA_BLOG_SSH_KEY_FILE, NIWA_BLOG_SSH_KNOWN_HOSTS, NIWA_BLOG_PREVIEW_URL and "
+                "NIWA_BLOG_WRITE_KEY_FILE are used only with NIWA_BLOG_REPO_URL")
     return None
 
 
@@ -923,7 +938,7 @@ def make_handler(listener):
                 self.send(200, gmodern.queue(ctx, base, garden, cards), headers=[NO_STORE])   # unpublished notes
             elif gpath == "/blog" and blog is not None:     # the blog's drafts and posts: the owner's, never on a device
                 self.send(200, gmodern.blog_page(ctx, base, blog, BLOG_PREVIEW, garden.deny, blog_links,
-                                                    BLOG_PREVIEW_ERROR),
+                                                    BLOG_PREVIEW_ERROR, publish=blog_publisher is not None),
                           headers=[NO_STORE])
             elif gpath.startswith("/a/"):
                 full = garden.asset_path(gpath[3:])
@@ -974,6 +989,25 @@ def make_handler(listener):
             except OSError:                # stalled (the 30 s timeout) or gone: answer what we can
                 pass
 
+        def blog_publish(self, data):
+            """POST /blog/publish (the owner's, same-origin, with the write key only): without confirm=1 the
+            confirmation with the draft's findings, or why it can't be published; with it, the one write
+            (blogpublish.py) and what came of it. Nothing is written before the confirmation, nor on a refusal."""
+            path, blob = str(data.get("path") or ""), str(data.get("blob") or "")
+            ctx = self.ctx()
+            try:
+                if data.get("confirm") != "1":
+                    post, _, _, found = blog_publisher.current(path, blob, garden.deny, blog_links)
+                    return self.send(200, gmodern.blog_publish_page(ctx, "", post, found), headers=[NO_STORE])
+                sha = blog_publisher.publish(path, blob, garden.deny, blog_links)
+                return self.send(200, gmodern.blog_publish_page(ctx, "", path, done=sha), headers=[NO_STORE])
+            except blogpublish.Refused as no:
+                return self.send(no.status, gmodern.blog_publish_page(ctx, "", path, no.found, refused=no.message),
+                                 headers=[NO_STORE])
+            except blog_mod.BlogError as err:
+                return self.send(502, gmodern.blog_publish_page(ctx, "", path, refused=str(err)[:200]),
+                                 headers=[NO_STORE])
+
         def same_origin(self):
             host = self.headers.get("Host", "")
             ref = self.headers.get("Origin") or self.headers.get("Referer") or ""
@@ -1023,6 +1057,9 @@ def make_handler(listener):
                 self.drain(self.content_length())
                 return self.send_json(404, {"error": "not found"}) if api else \
                     self.send(404, "not found\n", "text/plain")
+            if path == "/blog/publish" and blog_publisher is None:     # no write key: no write path at all
+                self.drain(self.content_length())
+                return self.send(404, shell.not_found(self.ctx(), path))
             base = ""
             try:
                 data = self.body()
@@ -1043,6 +1080,8 @@ def make_handler(listener):
                 power = self.may("publish") if IDENTITY is not None else None
                 if path in ("/dismiss", "/publish", "/meta") and power is False:
                     raise WriteError(403, "only the owner tends the garden (niwa publish)")
+                if path == "/blog/publish" and (power is False or not self.owner() or api):
+                    raise WriteError(403, "only the owner publishes to the blog")
                 if path in ("/api/suggest", "/api/garden/suggest"):
                     if not self.may("suggest"):
                         raise WriteError(403, "not allowed to suggest (niwa suggest)")
@@ -1079,6 +1118,8 @@ def make_handler(listener):
                                                                garden.check(n)))
                     writer.set_publish(n.rel, on, actor, label, power, ack=hold)
                     self.send(302, "", "text/plain", headers=[("Location", "%s/n/%s" % (base, quote(n.slug)))])
+                elif path == "/blog/publish":
+                    return self.blog_publish(data)
                 elif path == "/meta":
                     rel = data.get("rel", "")
                     n = garden.get(rel[:-3] if rel.endswith(".md") else rel)
@@ -1260,7 +1301,15 @@ def status(owner=False):
             "notes": len(garden.notes), "published": len(garden.published()), "sync": sync_status,
             "konbini": konbini, "nogon": nogon_status, "links": links.last_run, "ready": bool(garden.revision),
             "error": redact(sync.error) or None, "auth": AUTH,
-            "blog": blog.status(owner) if blog is not None else "off"}
+            "blog": blog_status(owner) if blog is not None else "off"}
+
+
+def blog_status(owner):
+    """The blog's part of /api/status; the owner also sees whether Publish is on."""
+    out = blog.status(owner)
+    if owner:
+        out["publish"] = blog_publisher is not None
+    return out
 
 
 class CappedHTTPServer(Capped, ThreadingHTTPServer):

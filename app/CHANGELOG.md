@@ -5,6 +5,11 @@ field is a minor bump, and a fix or wording change is a patch. Settings are list
 
 ## 0.23.0
 
+Niwa publishes your blog's drafts: step 2 of making it the blog's desk.
+
+- **A Publish button on each draft** on the Blog tab, with a second deploy key in the new `NIWA_BLOG_WRITE_KEY_FILE`. It shows what the check found, then, once you confirm, sets the draft's `published` to `true`: the one line changed in place, or added as the front matter's last line. Nothing else in the file changes. It's one commit on the blog's `main`, by `NIWA_GIT_NAME`, pushed to `main` only and never forced. The blog's prepare step, its approval and its release step do the rest.
+- **It refuses and writes nothing** when the check finds an error, or when the draft changed, moved or was removed since the page showed it. When someone pushed to `main` first, it fetches again and retries up to three times while the draft is unchanged.
+- **Without the key nothing changes:** no button, no route (`POST /blog/publish` answers 404), and Niwa only reads the blog. The read clone keeps its read-only verbs; the write path is its own small module (`app/blogpublish.py`) with its own verbs and ssh command, and writes nothing into the read clone.
 - A tailnet name in a blog post is an error on the Blog tab, as `niwa check` and the blog's prepare step count it: a blog post is public. The garden still warns.
 
 ## 0.22.1

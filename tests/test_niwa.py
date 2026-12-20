@@ -2960,6 +2960,7 @@ class PublicGardenTest(unittest.TestCase):
         cls.server.shutdown()
 
     def setUp(self):
+        import blogpublish
         root = niwa.garden.root
         self.made = [
             write_note("Notes/Public lantern.md", "---\ntitle: Public lantern\npublish: true\ntags: [topic/retro]\n---\n"
@@ -2993,6 +2994,7 @@ class PublicGardenTest(unittest.TestCase):
             mock.patch.object(niwa, "blog", self.blog),                                   # a blog, with previews
             mock.patch.object(niwa.shell, "BLOG", True),
             mock.patch.object(niwa, "BLOG_PREVIEW", "https://blog.sentinel.example/preview"),
+            mock.patch.object(niwa, "blog_publisher", blogpublish.Publisher(self.blog, "/keys/blog.sentinel")),   # Publish on
         ]
         for p in self.patches:
             p.start()
@@ -3123,6 +3125,28 @@ class PublicGardenTest(unittest.TestCase):
         self.assertIn('href="/static/icons/niwa.ico"', body)
         _, _, rss = self.get("/feed.xml")
         self.assertIn("<link>https://garden.example/n/", rss)                    # NIWA_GARDEN_URL, never Host
+
+    def test_the_public_garden_has_no_publish_route(self):
+        for path in ("/blog/publish", "/publish"):
+            status, _, body = self.raw_post(path)
+            self.assertIn(status, (403, 404, 405, 501), path)
+            self.assertNotIn("Publish", body)
+
+    def raw_post(self, path):
+        import socket
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as c:
+            body = b"path=_drafts%2FNight+market.md&blob=x&confirm=1"
+            c.sendall(b"POST %s HTTP/1.0\r\nHost: garden.example\r\nTailscale-User-Login: owner@test\r\n"
+                      b"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s"
+                      % (path.encode(), len(body), body))
+            data = b""
+            while True:
+                chunk = c.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+        head, _, rest = data.partition(b"\r\n\r\n")
+        return int(head.split()[1]), head, rest.decode("utf-8", "replace")
 
     def test_gemini_and_gopher_carry_nothing_of_the_blog(self):
         for sel in ("", "/", "/tags", "/stream", "/t/topic/retro", "/n/Notes/Public%20lantern", "/n/MOC/Crafts", "/random",
@@ -4052,8 +4076,8 @@ class BlogSourceTest(unittest.TestCase):
         r = run(NIWA_BLOG_PREVIEW_URL=bad)                                    # the blog off: not even read
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[-2:], [
-            "'' ''", "niwa: NIWA_BLOG_SSH_KEY_FILE, NIWA_BLOG_SSH_KNOWN_HOSTS and NIWA_BLOG_PREVIEW_URL are used only with "
-                     "NIWA_BLOG_REPO_URL"])
+            "'' ''", "niwa: NIWA_BLOG_SSH_KEY_FILE, NIWA_BLOG_SSH_KNOWN_HOSTS, NIWA_BLOG_PREVIEW_URL and "
+                     "NIWA_BLOG_WRITE_KEY_FILE are used only with NIWA_BLOG_REPO_URL"])
         r = run(NIWA_BLOG_REPO_URL=self.url, NIWA_BLOG_PREVIEW_URL=bad)       # the blog on: previews off, and why
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[-2], "'' 'it must not carry a user name or password'")
@@ -4207,3 +4231,437 @@ class BlogTabTest(unittest.TestCase):
 def datetime_today():
     import datetime
     return datetime.date.today().isoformat()
+
+
+def small_blog(where, drafts):
+    """A blog repo with these drafts and a live post, and a `publish` branch: (working repo, bare remote URL). Files
+    are written as bytes, so their line endings are exactly the test's."""
+    root = os.path.join(where, "blog")
+    files = dict(drafts)
+    files["_posts/2026/2026-11-02-live.md"] = b"---\ntitle: Live\n---\n\nOut there.\n"
+    for rel, data in files.items():
+        path = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "core.autocrlf", "false")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "posts")
+    git(root, "branch", "publish")
+    git(where, "clone", "-q", "--bare", root, root + ".git")
+    return root, "file://" + root + ".git"
+
+
+def remote_refs(url):
+    bare = url[len("file://"):]
+    return dict(reversed(line.split(" ", 1)) for line in
+                git(bare, "for-each-ref", "--format=%(objectname) %(refname)").splitlines())
+
+
+class BlogPublishTest(unittest.TestCase):
+    """blogpublish.py: the owner's Publish on a draft, Niwa's one write to the blog: `published` set to true in one line,
+    one commit on main, pushed to refs/heads/main only, against local bare repos as the blog's remote."""
+    BODY_LF = b"\nFirst line.\n\n  Indented, with trailing spaces.   \nLast line, no newline at the end"
+    BODY_CRLF = b"\r\nFirst line.\r\n\r\n  Indented.  \r\nA lone \r inside.\r\nLast.\r\n"
+
+    @classmethod
+    def setUpClass(cls):
+        import blog
+        import blogpublish
+        cls.bm, cls.bp = blog, blogpublish
+        cls.key = os.path.join(TMP, "blog-write-key")
+        with open(cls.key, "w") as f:
+            f.write("not a real key: file:// remotes never use ssh\n")
+
+    def make(self, drafts):
+        where = tempfile.mkdtemp(dir=TMP)
+        work, url = small_blog(where, drafts)
+        b = self.bm.BlogRepo(url, os.path.join(where, "clone.git"))
+        self.assertTrue(b.sync(), b.error)
+        return work, url, b, self.bp.Publisher(b, self.key, "", ("Niwa Test", "niwa-test@example.com"))
+
+    def blob(self, b, path):
+        return b.tree(b.heads["main"], ("_drafts/",))[path]
+
+    def publish(self, pub, path, **kw):
+        with mock.patch.object(sys, "stdout", io.StringIO()) as out:
+            sha = pub.publish(path, self.blob(pub.blog, path), **kw)
+        return sha, out.getvalue()
+
+    def test_flip_changes_one_line_or_adds_one_and_keeps_every_other_byte(self):
+        flip, one = self.bp.flip, self.bp.one_line
+        cases = [
+            (b"---\ntitle: A\npublished: false\ntags: x\n---" + self.BODY_LF,
+             b"---\ntitle: A\npublished: true\ntags: x\n---" + self.BODY_LF, "changed"),
+            (b"---\r\ntitle: A\r\npublished: false # not yet\r\ntags: x\r\n---\r\n" + self.BODY_CRLF,
+             b"---\r\ntitle: A\r\npublished: true\r\ntags: x\r\n---\r\n" + self.BODY_CRLF, "changed"),
+            (b"---\ntitle: A\ntags:\n  - one\n---\n" + self.BODY_LF,
+             b"---\ntitle: A\ntags:\n  - one\npublished: true\n---\n" + self.BODY_LF, "added"),
+            (b"---\r\ntitle: A\r\ndescription:\r\n---\r\n" + self.BODY_CRLF,
+             b"---\r\ntitle: A\r\ndescription:\r\npublished: true\r\n---\r\n" + self.BODY_CRLF, "added"),
+            (b"\xef\xbb\xbf---\ntitle: A\n---\n" + self.BODY_LF,                        # a BOM stays where it is
+             b"\xef\xbb\xbf---\ntitle: A\npublished: true\n---\n" + self.BODY_LF, "added"),
+            (b"---\npublished:\ntitle: A\n---  \n" + self.BODY_LF,                       # an empty value, a closing with spaces
+             b"---\npublished: true\ntitle: A\n---  \n" + self.BODY_LF, "changed"),
+        ]
+        import difflib
+        for old, want, how in cases:
+            new, got_how = flip(old)
+            self.assertEqual((new, got_how), (want, how), old)
+            self.assertTrue(one(old, new, how))
+            a, b = old.splitlines(keepends=True), new.splitlines(keepends=True)
+            changed = [l for l in difflib.diff_bytes(difflib.unified_diff, a, b, n=0) if l[:1] in b"+-"
+                       and not l.startswith((b"+++", b"---"))]
+            self.assertEqual(len(changed), 2 if how == "changed" else 1, changed)
+            self.assertTrue(changed[-1].rstrip(b"\r\n").endswith(b"published: true"), changed)
+            self.assertTrue(all(l.endswith(b"\r\n") for l in changed) if b"\r\n" in old[:10] else
+                            all(not l.endswith(b"\r\n") for l in changed), changed)       # the file's own line ending
+            body = old.split(b"\n---", 1)[1]
+            self.assertEqual(new.split(b"\n---", 1)[1], body)                             # the body, byte for byte
+        for bad, why in ((b"no front matter\n", "no front matter"),
+                         (b"---\npublished: false\npublished: false\n---\n", "more than one"),
+                         (b"---\npublished:\n  false\n---\n", "goes on past")):
+            with self.assertRaises(self.bp.Refused, msg=bad) as cm:
+                flip(bad)
+            self.assertIn(why, cm.exception.message)
+
+    def test_one_commit_on_main_with_the_one_line_and_nothing_else(self):
+        drafts = {"_drafts/In place.md": b"---\r\ntitle: In place\r\npublished: false\r\n---\r\n" + self.BODY_CRLF,
+                  "_drafts/Added.md": b"---\ntitle: Added\n---\n" + self.BODY_LF,
+                  "_drafts/Added crlf.md": b"---\r\ntitle: Added crlf\r\n---\r\n" + self.BODY_CRLF,
+                  "_drafts/In place lf.md": b"---\ntitle: In place lf\npublished: no\n---\n" + self.BODY_LF}
+        work, url, b, pub = self.make(drafts)
+        bare = url[len("file://"):]
+        for path, data in drafts.items():
+            before = remote_refs(url)
+            sha, log = self.publish(pub, path)
+            after = remote_refs(url)
+            self.assertEqual(after["refs/heads/main"], sha)
+            self.assertEqual({k: v for k, v in after.items() if k != "refs/heads/main"},
+                             {k: v for k, v in before.items() if k != "refs/heads/main"})    # publish untouched
+            self.assertEqual(set(after), set(before))                                      # no other ref
+            self.assertEqual(git(bare, "rev-parse", sha + "^").strip(), before["refs/heads/main"])   # on the old main
+            self.assertEqual(git(bare, "log", "-1", "--format=%an <%ae>|%cn <%ce>|%s|%P", sha).strip(),
+                             "Niwa Test <niwa-test@example.com>|Niwa Test <niwa-test@example.com>|niwa: publish %s|%s"
+                             % (path, before["refs/heads/main"]))
+            self.assertEqual(git(bare, "diff-tree", "--no-commit-id", "-r", "--name-only", sha).splitlines(), [path])
+            new = subprocess.run(["git", "--git-dir", bare, "cat-file", "blob", "%s:%s" % (sha, path)],
+                                 capture_output=True, check=True).stdout
+            self.assertEqual(new, self.bp.flip(data)[0])
+            mo, mn = self.bp.FRONT.match(data), self.bp.FRONT.match(new)
+            self.assertEqual(new[mn.end():], data[mo.end():])                               # the body, byte for byte
+            self.assertEqual(log.strip().splitlines(), ["niwa: blog: published %s as %s on main" % (path, sha)])
+            self.assertNotIn(self.key, log)
+            self.assertEqual(b.heads["main"], sha)                                          # fetched back at once
+            self.assertEqual(next(p for p in b.posts() if p.path == path).state, "ready")
+        self.assertEqual(git(bare, "rev-list", "--count", "main").strip(), "5")
+        self.assertEqual([d for d in os.listdir(os.path.dirname(b.path)) if d.startswith("niwa-publish-")], [])
+
+    def test_refuses_what_isnt_a_draft_any_more_and_writes_nothing(self):
+        drafts = {"_drafts/Ready.md": b"---\ntitle: R\npublished: true\n---\nx\n",
+                  "_drafts/Draft.md": b"---\ntitle: D\n---\nx\n",
+                  "_drafts/Gone.md": b"---\ntitle: G\n---\nx\n",
+                  "_drafts/Leaky.md": b"---\ntitle: L\n---\nThe box is at 192.168.1.20, mail me@example.org.\n",
+                  "_drafts/notes.txt": b"x\n"}
+        work, url, b, pub = self.make(drafts)
+        before = remote_refs(url)
+        old_draft = self.blob(b, "_drafts/Draft.md")
+        with open(os.path.join(work, "_drafts", "Draft.md"), "ab") as f:          # the author edits it after the page
+            f.write(b"more\n")
+        os.remove(os.path.join(work, "_drafts", "Gone.md"))
+        git(work, "add", "-A")
+        git(work, "commit", "-q", "-m", "edit")
+        git(work, "push", "-q", url, "main")
+        moved = remote_refs(url)
+        gone = self.blob(b, "_drafts/Gone.md")
+        for path, blob, status, why in (
+                ("_drafts/Ready.md", self.blob(b, "_drafts/Ready.md"), 409, "no longer a draft"),
+                ("_drafts/Draft.md", old_draft, 409, "changed since"),
+                ("_drafts/Gone.md", gone, 409, "moved or removed"),
+                ("_drafts/Leaky.md", self.blob(b, "_drafts/Leaky.md"), 422, "the check found 1 error"),
+                ("_posts/2026/2026-11-02-live.md", "0" * 40, 409, "only a draft"),
+                ("_drafts/notes.txt", "0" * 40, 409, "only a draft")):
+            with mock.patch.object(sys, "stdout", io.StringIO()), self.assertRaises(self.bp.Refused, msg=path) as cm:
+                pub.publish(path, blob)
+            self.assertEqual((cm.exception.status, why in cm.exception.message), (status, True), cm.exception.message)
+            self.assertEqual(remote_refs(url), moved)
+        with mock.patch.object(sys, "stdout", io.StringIO()), self.assertRaises(self.bp.Refused) as cm:
+            pub.publish("_drafts/Leaky.md", self.blob(b, "_drafts/Leaky.md"))
+        self.assertEqual([(f[1], f[2]) for f in cm.exception.found], [("error", "address"), ("warn", "email")])
+        self.assertNotEqual(moved, before)
+
+    def test_warnings_only_publish(self):
+        work, url, b, pub = self.make({"_drafts/Mail.md": b"---\ntitle: M\n---\nWrite to me@example.org.\n"})
+        sha, _ = self.publish(pub, "_drafts/Mail.md")
+        self.assertEqual(remote_refs(url)["refs/heads/main"], sha)
+
+    def test_a_push_that_loses_the_race_is_rebuilt_on_the_new_main(self):
+        work, url, b, pub = self.make({"_drafts/D.md": b"---\ntitle: D\n---\nx\n"})
+        real, pushes = pub.push, []
+
+        def author_commits(name, data=b"y\n"):
+            with open(os.path.join(work, name), "wb") as f:
+                f.write(data)
+            git(work, "add", "-A")
+            git(work, "commit", "-q", "-m", "author")
+            git(work, "push", "-q", url, "main")
+            return git(work, "rev-parse", "HEAD").strip()
+
+        def racing(times, edit=None):
+            def push(w, sha):
+                pushes.append(sha)
+                if len(pushes) <= times:
+                    author_commits(edit or "other-%d.md" % len(pushes))
+                return real(w, sha)
+            return push
+        with mock.patch.object(pub, "push", racing(1)):                       # one race: rebuilt, pushed
+            sha, log = self.publish(pub, "_drafts/D.md")
+        bare = url[len("file://"):]
+        self.assertEqual(len(pushes), 2)
+        self.assertEqual(git(bare, "rev-parse", sha + "^").strip(), git(work, "rev-parse", "HEAD").strip())
+        self.assertEqual(remote_refs(url)["refs/heads/main"], sha)
+        self.assertEqual(log.count("niwa: blog: published"), 1)
+
+        work, url, b, pub = self.make({"_drafts/D.md": b"---\ntitle: D\n---\nx\n"})
+        real, pushes[:] = pub.push, []
+        with mock.patch.object(pub, "push", racing(1, edit="_drafts/D.md")), \
+                self.assertRaises(self.bp.Refused) as cm:                          # the race changed the draft
+            self.publish(pub, "_drafts/D.md")
+        self.assertIn("changed since", cm.exception.message)
+        self.assertEqual(remote_refs(url)["refs/heads/main"], git(work, "rev-parse", "HEAD").strip())
+
+        work, url, b, pub = self.make({"_drafts/D.md": b"---\ntitle: D\n---\nx\n"})
+        real, pushes[:] = pub.push, []
+        with mock.patch.object(pub, "push", racing(99)), self.assertRaises(self.bp.Refused) as cm:   # main keeps moving
+            self.publish(pub, "_drafts/D.md")
+        self.assertIn("kept moving", cm.exception.message)
+        self.assertEqual(len(pushes), self.bp.RETRIES + 1)
+        self.assertEqual(remote_refs(url)["refs/heads/main"], git(work, "rev-parse", "HEAD").strip())   # nothing of Niwa's
+
+    def test_a_push_the_blog_refuses_is_not_retried(self):
+        work, url, b, pub = self.make({"_drafts/D.md": b"---\ntitle: D\n---\nx\n"})
+        objects = os.path.join(url[len("file://"):], "objects")         # the blog can't take it (not a race)
+        os.chmod(objects, 0o555)
+        self.addCleanup(os.chmod, objects, 0o755)
+        before = remote_refs(url)
+        calls = []
+        real = pub.push
+        with mock.patch.object(pub, "push", lambda w, sha: calls.append(sha) or real(w, sha)), \
+                mock.patch.object(sys, "stdout", io.StringIO()) as out, self.assertRaises(self.bp.Refused) as cm:
+            pub.publish("_drafts/D.md", self.blob(b, "_drafts/D.md"))
+        self.assertEqual((cm.exception.status, len(calls)), (502, 1))
+        self.assertIn("the push to the blog failed", cm.exception.message)
+        self.assertIn("niwa: blog: publish _drafts/D.md failed:", out.getvalue())
+        self.assertNotIn(self.key, out.getvalue() + cm.exception.message)
+        self.assertEqual(remote_refs(url), before)
+        self.assertEqual([d for d in os.listdir(os.path.dirname(b.path)) if d.startswith("niwa-publish-")], [])
+
+    def test_the_write_path_runs_only_its_verbs_and_pushes_only_main(self):
+        work, url, b, pub = self.make({"_drafts/D.md": b"---\ntitle: D\n---\nx\n"})
+        sha = "a" * 40
+        w = tempfile.mkdtemp(dir=TMP)
+        pv = ("push", "--porcelain", "--no-verify")
+        for args in (pv + (url, "+%s:refs/heads/main" % sha), pv + (url, "%s:refs/heads/publish" % sha),
+                     pv + (url, "%s:refs/tags/v1" % sha), pv + (url, "%s:refs/heads/main" % sha, "x:refs/heads/main"),
+                     pv + ("--force", url, "%s:refs/heads/main" % sha), pv + ("file:///elsewhere.git", "%s:refs/heads/main" % sha),
+                     ("commit", "-m", "x"), ("update-ref", "refs/heads/main", sha), ("fetch", url), ("config", "a", "b"),
+                     ("push", url, "%s:refs/heads/main" % sha), ("push", "--porcelain", url, "+%s:refs/heads/main" % sha),
+                     ("push", "--porcelain", url, "%s:refs/heads/publish" % sha),
+                     ("push", "--porcelain", url, "%s:main" % sha), ("push", "--porcelain", url, "main"),
+                     ("push", "--porcelain", url, ":refs/heads/main"),
+                     ("push", "--porcelain", "--force", url, "%s:refs/heads/main" % sha),
+                     ("push", "--porcelain", url, "%s:refs/heads/main" % sha, "%s:refs/heads/publish" % sha),
+                     ("push", "--porcelain", "file:///elsewhere.git", "%s:refs/heads/main" % sha),
+                     ("push", "--porcelain", "--mirror", url), ("push", "--porcelain", "--tags", url), ()):
+            with self.assertRaises(self.bm.BlogError, msg=args):
+                pub.git(w, *args)
+        self.assertEqual(set(self.bp.WRITE_GIT), {"read-tree", "hash-object", "update-index", "write-tree", "commit-tree",
+                                                  "push"})
+        with open(self.bp.__file__, encoding="utf-8") as f:
+            src = f.read().split('"""', 2)[2]                                     # the code, after its docstring
+        self.assertEqual(src.count("subprocess.run("), 1)                      # every call goes through Publisher.git
+        for word in ("GitSync", "Writer(", "open(", "update-ref", "--force", "symbolic-ref"):
+            self.assertNotIn(word, src, word)
+        for verb in ("push", "commit", "commit-tree", "hash-object", "update-index", "update-ref"):   # the read clone's
+            with self.assertRaises(self.bm.BlogError, msg=verb):                                     # list is as it was
+                b.git(verb)
+        self.assertEqual(set(self.bm.READ_ONLY_GIT), {"init", "config", "ls-remote", "fetch", "rev-parse", "ls-tree",
+                                                      "cat-file"})
+        with mock.patch.dict(os.environ, GIT_SSH_COMMAND="ssh -i /keys/vault -o UserKnownHostsFile=/data/kh",
+                             GIT_DIR="/elsewhere"):
+            env = pub.env(w)
+            self.assertEqual(pub.ssh_command(), "ssh -i %s -o IdentitiesOnly=yes -o BatchMode=yes -o "
+                             "UserKnownHostsFile=/data/kh" % self.key)                   # the read clone's known hosts
+        self.assertNotIn("GIT_SSH_COMMAND", env)
+        self.assertNotIn("GIT_DIR", env)
+        self.assertEqual(self.bp.Publisher(b, "/keys/w k", "/etc/niwa/kh").ssh_command(),
+                         "ssh -i '/keys/w k' -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile=/etc/niwa/kh")
+
+    def test_it_writes_nothing_into_the_read_clone(self):
+        work, url, b, pub = self.make({"_drafts/D.md": b"---\ntitle: D\n---\nx\n"})
+
+        def snapshot():
+            out = {}
+            for d, _, files in os.walk(b.path):
+                for name in files:
+                    with open(os.path.join(d, name), "rb") as f:
+                        out[os.path.relpath(os.path.join(d, name), b.path)] = f.read()
+            return out
+        before = snapshot()
+        head = b.heads["main"]
+        mode, blob = b.entries(head, ("_drafts/",))["_drafts/D.md"]
+        w = pub.workdir()
+        sha = pub.commit(w, head, "_drafts/D.md", mode, self.bp.flip(b.raw(blob))[0])
+        self.assertEqual(pub.push(w, sha), "ok")
+        self.assertEqual(snapshot(), before)                                       # not a ref, not an object
+        self.assertNotEqual(subprocess.run(["git", "--git-dir", b.path, "cat-file", "-e", sha]).returncode, 0)
+        self.assertEqual(remote_refs(url)["refs/heads/main"], sha)
+        shutil.rmtree(w)
+
+
+class BlogPublishPageTest(unittest.TestCase):
+    """The Publish button on the Blog tab and its route: drafts only, owner-only form posts, a confirmation first, and
+    no button and no route (404) without NIWA_BLOG_WRITE_KEY_FILE."""
+
+    def setUp(self):
+        import blog
+        import blogpublish
+        self.dir = tempfile.mkdtemp(dir=TMP)
+        self.work, self.url = demo_blog(self.dir)
+        with open(os.path.join(self.work, "_drafts", "Leaky.md"), "w") as f:
+            f.write("---\ntitle: Leaky\n---\n\nThe kiln is at 192.168.1.20.\n")
+        with open(os.path.join(self.work, "_drafts", "Mail.md"), "w") as f:
+            f.write("---\ntitle: Mail\n---\n\nWrite to maker@example.org.\n")
+        git(self.work, "add", "-A")
+        git(self.work, "commit", "-q", "-m", "leaky")
+        git(self.work, "push", "-q", self.url, "main")
+        self.blog = blog.BlogRepo(self.url, os.path.join(self.dir, "clone.git"))
+        assert self.blog.sync(), self.blog.error
+        self.pub = blogpublish.Publisher(self.blog, os.path.join(self.dir, "key"), "", ("garden", "garden@niwa"))
+        self.patches = [mock.patch.object(niwa, "blog", self.blog), mock.patch.object(niwa.shell, "BLOG", True),
+                        mock.patch.object(niwa, "blog_publisher", self.pub),
+                        mock.patch.object(niwa, "BLOG_PREVIEW", "https://preview.example")]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+
+    def form(self, path):
+        return {"path": path, "blob": self.blog.tree(self.blog.heads["main"])[path]}
+
+    def test_drafts_and_only_drafts_get_a_publish_button(self):
+        body = req("/blog")[1]
+        self.assertEqual(body.count('action="/blog/publish"'), 3)                 # Night market, Leaky and Mail
+        for state in ("held", "unpublishing", "ready", "live"):
+            self.assertNotIn("/blog/publish", BlogTabTest.section(None, body, state), state)
+        draft = BlogTabTest.section(None, body, "draft")
+        self.assertIn('<input type="hidden" name="path" value="_drafts/Night market.md"><input type="hidden" name="blob" '
+                      'value="%s"><button type="submit">Publish</button></form>' % self.form("_drafts/Night market.md")["blob"],
+                      draft)
+        self.assertNotIn('name="confirm"', body)
+        self.assertIn("Publish on a draft sets it to <code>published: true</code>", body)
+
+    def test_publish_asks_first_then_writes_the_one_change(self):
+        before = remote_refs(self.url)
+        status, body = req("/blog/publish", self.form("_drafts/Night market.md"))
+        self.assertEqual(status, 200)
+        self.assertIn("<h2>Publish Night market?</h2>", body)
+        self.assertIn("The check found nothing.", body)
+        self.assertIn('<input type="hidden" name="confirm" value="1"><button type="submit">Publish</button>', body)
+        self.assertEqual(remote_refs(self.url), before)                            # the confirmation writes nothing
+        with mock.patch.object(sys, "stdout", io.StringIO()) as out:
+            status, body = req("/blog/publish", dict(self.form("_drafts/Night market.md"), confirm="1"))
+        self.assertEqual(status, 200, body)
+        sha = remote_refs(self.url)["refs/heads/main"]
+        self.assertNotEqual(sha, before["refs/heads/main"])
+        self.assertIn("<h2>Published to main</h2>", body)
+        self.assertIn("commit <code>%s</code>" % sha[:12], body)
+        self.assertEqual(out.getvalue().strip().splitlines(),
+                         ["niwa: blog: published _drafts/Night market.md as %s on main" % sha])
+        self.assertEqual(remote_refs(self.url)["refs/heads/publish"], before["refs/heads/publish"])
+        self.assertIn("Night market", BlogTabTest.section(None, req("/blog")[1], "ready"))   # ready at once
+        status, body = req("/blog/publish", dict(path="_drafts/Night market.md", blob=sha, confirm="1"))
+        self.assertEqual(status, 409)                                              # a second press: refused
+        self.assertIn("<h2>Not Published</h2>", body)
+        self.assertEqual(remote_refs(self.url)["refs/heads/main"], sha)
+
+    def test_the_confirmation_shows_warnings_and_they_publish(self):
+        status, body = req("/blog/publish", self.form("_drafts/Mail.md"))
+        self.assertEqual(status, 200)
+        self.assertIn('<span class="chip chk-warn">1 Warning</span>', body)
+        self.assertIn('<details open class="findings">', body)
+        self.assertIn("Line 5: an email address", body)
+        self.assertNotIn("maker@example.org", body)
+        with mock.patch.object(sys, "stdout", io.StringIO()):
+            status, body = req("/blog/publish", dict(self.form("_drafts/Mail.md"), confirm="1"))
+        self.assertEqual(status, 200, body)
+        self.assertIn("<h2>Published to main</h2>", body)
+
+    def test_scan_errors_refuse_and_say_prepare_would_block_them(self):
+        before = remote_refs(self.url)
+        for data in (self.form("_drafts/Leaky.md"), dict(self.form("_drafts/Leaky.md"), confirm="1")):
+            status, body = req("/blog/publish", data)
+            self.assertEqual(status, 422)
+            self.assertIn("the check found 1 error. Nothing was written.", body)
+            self.assertIn("The blog&rsquo;s prepare step would block them anyway.", body)
+            self.assertIn("Line 5: a LAN or tailnet address", body)
+            self.assertNotIn("192.168", body)                                    # never the matched value
+            self.assertNotIn('name="confirm"', body)
+        self.assertEqual(remote_refs(self.url), before)
+
+    def test_only_the_owners_same_origin_form_post(self):
+        before = remote_refs(self.url)
+        data = dict(self.form("_drafts/Night market.md"), confirm="1")
+        self.assertEqual(req("/blog/publish", data, origin=False)[0], 403)        # no Origin or Referer
+        self.assertEqual(req("/blog/publish", data, user="stranger@test")[0], 403)
+        st, _, _ = call("POST", "/blog/publish", {"Tailscale-User-Login": "owner@test", "Origin": "https://evil.example"},
+                        urllib.parse.urlencode(data).encode())
+        self.assertEqual(st, 403)
+        with mock.patch.object(SERVER.RequestHandlerClass, "owner", lambda self: False):     # admitted, not the owner
+            self.assertEqual(req("/blog/publish", data)[0], 403)
+        self.assertEqual(remote_refs(self.url), before)
+        self.assertEqual(req("/blog/publish")[0], 404)                             # GET: no such page
+
+    def test_without_the_write_key_no_button_and_no_route(self):
+        with mock.patch.object(niwa, "blog_publisher", None):
+            body = req("/blog")[1]
+            self.assertNotIn("/blog/publish", body)
+            self.assertNotIn(">Publish</button>", body)
+            self.assertIn("Niwa reads them and never changes them.", body)
+            before = remote_refs(self.url)
+            st, body = req("/blog/publish", dict(self.form("_drafts/Night market.md"), confirm="1"))
+            self.assertEqual(st, 404)
+            self.assertEqual(remote_refs(self.url), before)
+            self.assertEqual(niwa.status(owner=True)["blog"]["publish"], False)
+        self.assertEqual(niwa.status(owner=True)["blog"]["publish"], True)
+        self.assertNotIn("publish", niwa.status(owner=False)["blog"])
+
+    def test_the_settings_at_start(self):
+        d = tempfile.mkdtemp(prefix="niwa-blog-", dir=TMP)
+        key = os.path.join(d, "write key")
+        with open(key, "w") as f:
+            f.write("x\n")
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("NIWA_BLOG", "MACHIYA_"))}
+        env.update(NIWA_DB=os.path.join(d, "niwa.sqlite3"))
+        code = "import niwa; print(niwa.blog_publisher is not None); print(niwa.blog_start_line())"
+        run = lambda **extra: subprocess.run([sys.executable, "-c", code], cwd=os.path.join(HERE, "..", "app"),
+                                             env=dict(env, **extra), capture_output=True, text=True, timeout=60)
+        r = run(NIWA_BLOG_REPO_URL=self.url, NIWA_BLOG_WRITE_KEY_FILE=key)
+        self.assertEqual(r.stdout.splitlines()[-2], "True", r.stderr)
+        self.assertIn(", Publish on drafts with its own write key, cloned into", r.stdout.splitlines()[-1])
+        self.assertNotIn(key, r.stdout + r.stderr)                                  # never the key's path
+        r = run(NIWA_BLOG_REPO_URL=self.url, NIWA_BLOG_WRITE_KEY_FILE=os.path.join(d, "missing"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-2], "False")
+        self.assertIn(", read only (Publish off: NIWA_BLOG_WRITE_KEY_FILE isn't a file Niwa can read), cloned into",
+                      r.stdout.splitlines()[-1])
+        self.assertNotIn("missing", r.stdout)
+        r = run(NIWA_BLOG_REPO_URL=self.url)
+        self.assertEqual(r.stdout.splitlines()[-2], "False")
+        self.assertIn(", read only, cloned into", r.stdout.splitlines()[-1])
+        r = run(NIWA_BLOG_WRITE_KEY_FILE=key)
+        self.assertEqual(r.stdout.splitlines()[-2:], ["False", "niwa: NIWA_BLOG_SSH_KEY_FILE, NIWA_BLOG_SSH_KNOWN_HOSTS, "
+                         "NIWA_BLOG_PREVIEW_URL and NIWA_BLOG_WRITE_KEY_FILE are used only with NIWA_BLOG_REPO_URL"])

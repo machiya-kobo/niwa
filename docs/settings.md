@@ -79,15 +79,16 @@ What a normal install sets. Everything else has a default that works.
 
 ### Your blog
 
-Optional: a Jekyll blog that is also an Obsidian vault, read as a second source ([blog.md](blog.md)). Niwa only reads it. Unset, nothing changes.
+Optional: a Jekyll blog that is also an Obsidian vault, read as a second source ([blog.md](blog.md)). Niwa only reads it, unless you give it a write key for the Publish button. Unset, nothing changes.
 
 | Env | Default | |
 |---|---|---|
 | `NIWA_BLOG_REPO_URL` | — | the blog repo's clone URL (ssh, https or file). Niwa fetches its `main` and `publish` branches every `NIWA_POLL` seconds and never commits or pushes to it. A URL with a password or token refuses to start: use ssh and a deploy key |
 | `NIWA_BLOG_SSH_KEY_FILE` | — | a deploy key for the blog alone (read-only is enough), set as the blog clone's own `core.sshCommand`. The vault's clone keeps `GIT_SSH_COMMAND`. Unset: the blog clone uses the same ssh as the vault |
-| `NIWA_BLOG_SSH_KNOWN_HOSTS` | — | with `NIWA_BLOG_SSH_KEY_FILE`, the known-hosts file the blog clone's ssh checks the host key against (`-o UserKnownHostsFile=`). Unset: it takes `UserKnownHostsFile` and `StrictHostKeyChecking` from `GIT_SSH_COMMAND` if that names them (never `StrictHostKeyChecking=no`), else ssh's defaults (`~/.ssh/known_hosts`). Set it when the blog's host isn't in either |
+| `NIWA_BLOG_SSH_KNOWN_HOSTS` | — | with `NIWA_BLOG_SSH_KEY_FILE` or `NIWA_BLOG_WRITE_KEY_FILE`, the known-hosts file the blog clone's ssh checks the host key against (`-o UserKnownHostsFile=`). Unset: it takes `UserKnownHostsFile` and `StrictHostKeyChecking` from `GIT_SSH_COMMAND` if that names them (never `StrictHostKeyChecking=no`), else ssh's defaults (`~/.ssh/known_hosts`). Set it when the blog's host isn't in either |
 | `NIWA_BLOG_REPO_DIR` | `blog.git` beside `NIWA_DB` | the blog's bare clone. Its link records are `blog.sqlite3` beside `NIWA_DB` |
 | `NIWA_BLOG_PREVIEW_URL` | — | where previews of the blog are served, an http(s) address with or without a path. Each post links its preview: this plus the post's address, `/blog/YYYY/<slug>/`. Unset: no preview links. Not an http(s) address, or with a query, fragment or password: Niwa starts with no preview links and the Blog tab says why |
+| `NIWA_BLOG_WRITE_KEY_FILE` | — | a second deploy key, one that may push to the blog: it turns on the Publish button on drafts ([how](blog.md#publish-a-draft)). Niwa uses it only for that push, to `main`, as its own `sshCommand` with the same host-key handling as the read key. Unset: no button, no write path, and Niwa only reads the blog. A file Niwa can't read: Publish stays off and the start line says so |
 
 ### The Machiya stack and its apps
 

@@ -18,7 +18,23 @@ Each row has the title, date, category and tags, a Preview button when `NIWA_BLO
 
 With its own key, the blog clone checks the host's key the way the vault clone does: against `UserKnownHostsFile` (and `StrictHostKeyChecking`) from `GIT_SSH_COMMAND`, or against the file in `NIWA_BLOG_SSH_KNOWN_HOSTS`. Niwa never turns host key checking off. When a fetch fails, the Blog tab and `/api/status` show the line of ssh's or git's output that says why, such as `Host key verification failed.` or `Permission denied (publickey).`
 
-Niwa only reads the blog. It never commits, pushes or edits a post. Templates (`_templates/`), sync-conflict copies (`… (phone conflict …).md`) and pages are left out. The public garden, Gemini and Gopher never show anything from the blog.
+Niwa only reads the blog, unless you give it a write key (below). It never edits a post's body and never pushes to `publish` or to the blog's public host. Templates (`_templates/`), sync-conflict copies (`… (phone conflict …).md`) and pages are left out. The public garden, Gemini and Gopher never show anything from the blog.
+
+## Publish a draft
+
+Give Niwa a second deploy key, one that may push to the blog, in `NIWA_BLOG_WRITE_KEY_FILE` ([settings](settings.md#your-blog)), and each draft on the Blog tab gets a Publish button. Ready, held, unpublishing and live posts don't.
+
+Press it and Niwa shows what the check found in that draft. Press Publish again to confirm, and Niwa makes one change: the draft's `published` set to `true`. If the front matter has a `published` line, only that line changes; if not, Niwa adds `published: true` as the front matter's last line. The body and every other byte stay as they were, line endings included. It's one commit on `main`, by `NIWA_GIT_NAME` and `NIWA_GIT_EMAIL`, with the message `niwa: publish _drafts/<name>.md`, pushed to `main` and nowhere else, never forced. The draft is then ready: the blog's prepare step makes it a post, held for its publish approval, and its release step takes it live. Niwa runs none of those.
+
+Niwa refuses, and writes nothing, when:
+
+- the check finds an error (the blog's prepare step would block it anyway). Warnings show on the confirmation and don't stop it;
+- the draft changed, moved or was removed since the page showed it, or isn't a draft any more;
+- its front matter has no room for a one-line change (no front matter, or two `published` lines).
+
+If you or your phone pushed to `main` in the meantime, Niwa fetches the new `main`, reads the draft again and, if it is the same, tries again, up to three times. Each publish is one line in Niwa's log, with the draft's path and the new commit.
+
+Niwa builds the commit with git's plumbing in a temporary index and object directory, so its read clone stays exactly as it was. Only the owner can press it: the same sign-in and same-site form post as the garden's Publish.
 
 ## Check a post: `niwa check`
 
