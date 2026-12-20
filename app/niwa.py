@@ -23,6 +23,12 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
+# `niwa.py check FILE...` (app/check.py): the scan and link check for a blog's prepare step. It runs before anything
+# below reads a setting, clones or listens, so it needs no running Niwa and no vault.
+if __name__ == "__main__" and sys.argv[1:2] == ["check"]:
+    import check
+    sys.exit(check.main(sys.argv[2:]))
+
 # Native installs (BSD, no container): settings may come from an env file (--env-file PATH or
 # NIWA_ENV_FILE; the real environment wins). Loaded before anything reads a setting (vaultkit.shell does on import).
 from vaultkit import envfile

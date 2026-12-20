@@ -34,6 +34,7 @@ Agentically coded with [Claude Code](https://docs.anthropic.com/en/docs/claude-c
 - Every publish is scanned first (the part you publish): LAN and tailnet addresses, MAC addresses, keys, tokens, tailnet names, email addresses, and any words you list in `NIWA_SCAN_DENY`.
 - Niwa shows each finding in the note. A note with an error stays out of the garden until you publish it with its findings, even if `publish: true` came from somewhere else.
 - Notes in private folders (`NIWA_PRIVATE_FOLDERS`) never publish.
+- Check your blog's posts with the same scan before they go out: `niwa check` ([how](docs/blog.md)).
 
 ## Keep your links
 

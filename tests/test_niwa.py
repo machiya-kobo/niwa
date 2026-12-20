@@ -3588,3 +3588,129 @@ class ScanLinesTest(unittest.TestCase):
             self.assertIsNone(links.probe("https://example.com/x"))
         with mock.patch.object(links, "fetch_status", side_effect=links.NotPublic("inside")):
             self.assertRaises(links.NotPublic, links.probe, "https://example.com/x")
+
+
+class CheckCommandTest(unittest.TestCase):
+    """`niwa check FILE...` (app/check.py): the scan and the link check for a blog's prepare step, in the JSON and exit
+    codes of Machiya's docs/contracts/blog.md, with no running Niwa."""
+
+    POST = ("---\ntitle: \"Folding a lantern\"\ndescription: How the ribs go in\ncategory: crafts\ntags: paper lanterns\n---\n"
+            "Fold the ribs first.\n\nThe kiln answers at kiln.example-tail.ts.net and 192.168.1.100.\n"
+            "Ask the workshop about it, or write to maker@example.org.\n"
+            "See https://dead.example/a and https://live.example/b and https://flaky.example/c.\n")
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(dir=TMP)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def file(self, name, text):
+        path = os.path.join(self.dir, name)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def run_check(self, *args, env=None):
+        import check
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, env or {}):
+            code = check.main(list(args), out, err)
+        return code, [json.loads(line) for line in out.getvalue().splitlines()], err.getvalue()
+
+    def test_the_contract_shape_rules_and_lines(self):
+        post = self.file("lantern.md", self.POST)
+        code, out, err = self.run_check("--no-network", post, env={"NIWA_SCAN_DENY": "workshop"})
+        self.assertEqual(code, 1)
+        self.assertEqual(out, [{"file": post, "findings": [
+            {"line": 9, "severity": "error", "rule": "address", "message": "a LAN or tailnet address"},
+            {"line": 9, "severity": "error", "rule": "tailnet-name", "message": "a tailnet name"},     # an error here
+            {"line": 10, "severity": "error", "rule": "denied-word", "message": "a word on the NIWA_SCAN_DENY list"},
+            {"line": 10, "severity": "warning", "rule": "email", "message": "an email address"}]}])
+        self.assertEqual(list(out[0]), ["file", "findings"])
+        self.assertEqual(list(out[0]["findings"][0]), ["line", "severity", "rule", "message"])
+
+    def test_a_message_never_repeats_the_matched_value(self):
+        secret = "ghp_" + "Q" * 36
+        post = self.file("leaky.md", "---\ntitle: Leaky\n---\nkey %s at 10.0.0.1 on lamp.example-tail.ts.net, "
+                                     "mac 00:00:00:00:00:00, mail lamp@example.org, the Hokusai plan.\n" % secret)
+        code, out, _ = self.run_check("--no-network", post, env={"NIWA_SCAN_DENY": "Hokusai"})
+        self.assertEqual(code, 1)
+        printed = json.dumps(out)
+        for value in (secret, "ghp_", "10.0.0.1", "lamp.example-tail", "00:00:00", "lamp@example.org", "Hokusai"):
+            self.assertNotIn(value, printed)
+        self.assertEqual({f["rule"] for f in out[0]["findings"]},
+                         {"token", "address", "tailnet-name", "mac-address", "email", "denied-word"})
+
+    def test_exit_codes(self):
+        clean = self.file("clean.md", "---\ntitle: Clean\n---\nBamboo and paper.\n")
+        warned = self.file("warned.md", "---\ntitle: Warned\n---\nWrite to maker@example.org.\n")
+        old = self.file("2008-01-02-old-post.html", "---\ntitle: Old\n---\n<p>Served from 192.168.0.100</p>\n")
+        self.assertEqual(self.run_check("--no-network", clean)[:2], (0, [{"file": clean, "findings": []}]))
+        self.assertEqual(self.run_check("--no-network", clean, warned)[0], 0)          # warnings only
+        code, out, _ = self.run_check("--no-network", clean, old)                       # an old post's .html is read too
+        self.assertEqual((code, [o["file"] for o in out]), (1, [clean, old]))
+        self.assertEqual(out[1]["findings"][0]["line"], 4)
+        for args in ((), ("--no-network",), ("--bogus", clean), (os.path.join(self.dir, "missing.md"),),
+                     (self.file("notes.txt", "x"),), ("--env-file",)):
+            code, out, err = self.run_check(*args)
+            self.assertEqual((code, out), (2, []), args)                                # nothing on stdout
+            self.assertIn("usage: niwa check", err, args)
+
+    def test_no_network_fetches_nothing(self):
+        import links
+        post = self.file("p.md", self.POST)
+        with mock.patch.object(links, "probe", side_effect=AssertionError("fetched")), \
+                mock.patch.object(links.WaybackBackend, "lookup", side_effect=AssertionError("archive.org")):
+            self.assertEqual(self.run_check("--no-network", post)[0], 1)
+
+    def test_the_link_check(self):
+        import links
+        codes = {"https://dead.example/a": 404, "https://live.example/b": 200, "https://flaky.example/c": None}
+        post = self.file("p.md", self.POST)
+        with mock.patch.object(links, "probe", side_effect=lambda u: codes[u]), \
+                mock.patch.object(links.WaybackBackend, "lookup", side_effect=AssertionError("archive.org")):
+            code, out, _ = self.run_check(post, env={"NIWA_ARCHIVE": ""})               # unset: nothing goes to archive.org
+        found = [f for f in out[0]["findings"] if f["rule"] in ("dead-link", "link-failed")]
+        self.assertEqual(found, [
+            {"line": 11, "severity": "warning", "rule": "dead-link", "message": "a dead link (HTTP 404)"},
+            {"line": 11, "severity": "warning", "rule": "link-failed", "message": "a link that failed (no answer)"}])
+        self.assertNotIn("example/", json.dumps(out))                                   # no URL either
+        with mock.patch.object(links, "probe", side_effect=links.NotPublic("inside")):
+            self.assertEqual([f for f in self.run_check(post)[1][0]["findings"] if "link" in f["rule"]], [])
+
+    def test_wayback_only_when_set(self):
+        import links
+        post = self.file("p.md", "---\ntitle: P\n---\nSee https://live.example/b and https://dead.example/a.\n")
+        saved = []
+        with mock.patch.object(links, "probe", side_effect=lambda u: 200 if "live" in u else 410), \
+                mock.patch.object(links.WaybackBackend, "lookup", return_value=None), \
+                mock.patch.object(links.WaybackBackend, "save", side_effect=lambda u: saved.append(u)):
+            self.assertEqual(self.run_check(post, env={"NIWA_ARCHIVE": "wayback"})[0], 0)
+            self.assertEqual(saved, ["https://live.example/b"])                         # live links only
+            saved.clear()
+            self.run_check(post, env={"NIWA_ARCHIVE": "none"})
+            self.assertEqual(saved, [])
+
+    def test_the_env_file_gives_the_deny_list(self):
+        post = self.file("p.md", "---\ntitle: P\n---\nThe Hokusai plan.\n")
+        envf = self.file("niwa.env", "NIWA_SCAN_DENY=Hokusai\n")
+        with mock.patch.dict(os.environ):
+            os.environ.pop("NIWA_SCAN_DENY", None)
+            self.assertEqual(self.run_check("--no-network", post)[0], 0)
+            self.assertEqual(self.run_check("--no-network", "--env-file", envf, post)[0], 1)
+            os.environ.pop("NIWA_SCAN_DENY", None)
+            self.assertEqual(self.run_check("--no-network", post, env={"NIWA_ENV_FILE": envf})[0], 1)
+
+    def test_it_runs_from_a_plain_checkout_with_no_niwa_settings(self):
+        post = self.file("p.md", "---\ntitle: P\n---\nAt 192.168.1.1.\n")
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("NIWA_", "MACHIYA_"))}
+        env.update(NIWA_DB="/nonexistent/niwa.sqlite3", NIWA_REPO_DIR="/nonexistent/repo")    # never read
+        r = subprocess.run([sys.executable, os.path.join(HERE, "..", "app", "niwa.py"), "check", "--no-network", post],
+                           capture_output=True, text=True, env=env, cwd=self.dir, timeout=60)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["findings"][0]["rule"], "address")
+        self.assertEqual(r.stderr, "")
+        r = subprocess.run([sys.executable, os.path.join(HERE, "..", "app", "check.py"), "--no-network", post],
+                           capture_output=True, text=True, env=env, cwd=self.dir, timeout=60)
+        self.assertEqual(r.returncode, 1, r.stderr)
