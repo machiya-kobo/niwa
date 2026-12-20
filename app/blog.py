@@ -51,15 +51,25 @@ def credentials_in(url):
 
 def preview_prefix(value):
     """NIWA_BLOG_PREVIEW_URL: an http(s) address, maybe with a path, no query, fragment or credentials; no trailing /.
-    "" when unset; anything else refuses to start."""
+    "" when unset. Anything else raises BlogError with the reason and never the value, since a mistyped address may
+    carry a password; Niwa then runs with previews off (niwa.py says why it doesn't refuse to start)."""
     from urllib.parse import urlsplit
     value = (value or "").strip().rstrip("/")
     if not value:
         return ""
-    u = urlsplit(value)
-    if u.scheme not in ("http", "https") or not u.hostname or u.query or u.fragment or "@" in u.netloc:
-        raise SystemExit("niwa: NIWA_BLOG_PREVIEW_URL must be an http(s) address like https://preview.example, not %r"
-                         % value)
+    try:
+        u = urlsplit(value)
+        host = u.hostname
+    except ValueError:
+        raise BlogError("it isn't a valid address") from None
+    if u.scheme not in ("http", "https"):
+        raise BlogError("it must start with http:// or https://")
+    if "@" in u.netloc:
+        raise BlogError("it must not carry a user name or password")
+    if not host:
+        raise BlogError("it has no host name")
+    if u.query or u.fragment:
+        raise BlogError("it must not have a query (?) or a fragment (#)")
     return value
 
 

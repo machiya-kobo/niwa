@@ -60,7 +60,7 @@ from vaultkit import read_secret  # noqa: E402
 from vaultkit import signin  # noqa: E402
 from writer import Writer, WriteError  # noqa: E402
 
-VERSION = "0.22.0"
+VERSION = "0.22.1"
 PORT = int(os.environ.get("NIWA_PORT", "8080"))
 USERS = set(filter(None, (u.strip() for u in os.environ.get("NIWA_USERS", "").split(","))))
 
@@ -457,14 +457,37 @@ garden.links = links
 BLOG_URL = os.environ.get("NIWA_BLOG_REPO_URL", "").strip()
 BLOG_DIR = os.environ.get("NIWA_BLOG_REPO_DIR", "").strip() or os.path.join(DATA_DIR, "blog.git")
 BLOG_KEY = os.environ.get("NIWA_BLOG_SSH_KEY_FILE", "").strip()
-BLOG_PREVIEW = blog_mod.preview_prefix(os.environ.get("NIWA_BLOG_PREVIEW_URL"))
+# NIWA_BLOG_PREVIEW_URL is read only with the blog on, and a bad one turns previews off (BLOG_PREVIEW_ERROR, shown at
+# start and on the Blog tab) instead of stopping Niwa: it only adds Preview links to the owner's Blog tab, so a typo
+# there must never take the garden down. NIWA_BLOG_REPO_URL stays strict (BlogRepo refuses a URL with a password or
+# token) because that is a secret-safety rule, not a link: running anyway would put the secret in git's argv and the
+# clone's config.
+BLOG_PREVIEW_SET = bool(os.environ.get("NIWA_BLOG_PREVIEW_URL", "").strip())
+BLOG_PREVIEW, BLOG_PREVIEW_ERROR = "", ""
 if BLOG_URL:
     blog = blog_mod.BlogRepo(BLOG_URL, BLOG_DIR, BLOG_KEY)
+    try:
+        BLOG_PREVIEW = blog_mod.preview_prefix(os.environ.get("NIWA_BLOG_PREVIEW_URL"))
+    except blog_mod.BlogError as exc:
+        BLOG_PREVIEW_ERROR = str(exc)
     blog_links = linkrot.Links(State(os.path.join(DATA_DIR, "blog.sqlite3"), BLOG_DIR), blog_mod.LinkSource(blog), [],
                                enabled=False)
 else:
     blog, blog_links = None, None
 shell.BLOG = blog is not None
+
+
+def blog_start_line():
+    """The blog's line at start: where it is cloned and whether previews are on (and why not, never the value), or the
+    note that its other settings need NIWA_BLOG_REPO_URL; None when nothing of the blog is set."""
+    if blog is not None:
+        previews = BLOG_PREVIEW or ("off: NIWA_BLOG_PREVIEW_URL ignored, %s" % BLOG_PREVIEW_ERROR if BLOG_PREVIEW_ERROR
+                                    else "off")
+        return "niwa: blog %s, read only, cloned into %s%s; previews %s" % (
+            redact(BLOG_URL), BLOG_DIR, " with its own key" if BLOG_KEY else "", previews)
+    if BLOG_KEY or BLOG_PREVIEW_SET:
+        return "niwa: NIWA_BLOG_SSH_KEY_FILE and NIWA_BLOG_PREVIEW_URL are used only with NIWA_BLOG_REPO_URL"
+    return None
 
 
 def blog_link_worker(first_delay=120, every=3600):
@@ -896,7 +919,8 @@ def make_handler(listener):
             elif gpath == "/queue":
                 self.send(200, gmodern.queue(ctx, base, garden, cards), headers=[NO_STORE])   # unpublished notes
             elif gpath == "/blog" and blog is not None:     # the blog's drafts and posts: the owner's, never on a device
-                self.send(200, gmodern.blog_page(ctx, base, blog, BLOG_PREVIEW, garden.deny, blog_links),
+                self.send(200, gmodern.blog_page(ctx, base, blog, BLOG_PREVIEW, garden.deny, blog_links,
+                                                    BLOG_PREVIEW_ERROR),
                           headers=[NO_STORE])
             elif gpath.startswith("/a/"):
                 full = garden.asset_path(gpath[3:])
@@ -1277,13 +1301,12 @@ def main():
               "footer has no Gemini or Gopher links. Set NIWA_HOST to the name people use to reach this machine.", flush=True)
     threading.Thread(target=sync.worker, daemon=True).start()
     threading.Thread(target=links.worker, daemon=True).start()
+    line = blog_start_line()
+    if line:
+        print(line, flush=True)
     if blog is not None:
-        print("niwa: blog %s, read only, cloned into %s%s; previews %s" % (
-            redact(BLOG_URL), BLOG_DIR, " with its own key" if BLOG_KEY else "", BLOG_PREVIEW or "off"), flush=True)
         threading.Thread(target=blog.worker, args=(POLL,), daemon=True).start()
         threading.Thread(target=blog_link_worker, daemon=True).start()
-    elif BLOG_KEY or BLOG_PREVIEW:
-        print("niwa: NIWA_BLOG_SSH_KEY_FILE and NIWA_BLOG_PREVIEW_URL are used only with NIWA_BLOG_REPO_URL", flush=True)
     if PUBLIC_PORT:
         print("niwa: public garden on %s:%d as %s (published notes only; %s)" % (
             PUBLIC_BIND, PUBLIC_PORT, GARDEN_URL, "noindex" if NOINDEX else "indexable"), flush=True)

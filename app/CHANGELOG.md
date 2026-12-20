@@ -3,6 +3,10 @@
 Niwa follows [SemVer](https://semver.org). Before 1.0, a new feature, a changed default or setting, or a changed API
 field is a minor bump, and a fix or wording change is a patch. Settings are listed in the README.
 
+## 0.22.1
+
+- A mistyped `NIWA_BLOG_PREVIEW_URL` no longer stops Niwa from starting: previews are off and the Blog tab says why. Niwa reads the setting only with `NIWA_BLOG_REPO_URL` set, and its start line names the reason, never the value. A password or token in `NIWA_BLOG_REPO_URL` still refuses to start.
+
 ## 0.22.0
 
 Niwa reads your blog: step 1 of making it the blog's desk. It only reads.

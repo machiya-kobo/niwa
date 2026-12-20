@@ -637,13 +637,16 @@ def blog_row(post, line, preview, found, live):
                          ('<div class="qacts">%s</div>' % acts) if acts else ""))
 
 
-def blog_page(ctx, base, blog, preview="", deny=None, links=None):
+def blog_page(ctx, base, blog, preview="", deny=None, links=None, preview_error=""):
     """/blog: the blog's drafts and posts by state (Machiya's docs/contracts/blog.md), each with its findings and a
-    preview link. Read only: nothing here writes to the blog."""
+    preview link. Read only: nothing here writes to the blog. preview_error: why NIWA_BLOG_PREVIEW_URL was ignored."""
     listed = blog.listed()
     parts = [top(ctx, base, "blog"), '<main class="garden blog">',
              '<p class="none">Your blog&rsquo;s drafts and posts, from its <code>main</code> and <code>publish</code> '
              'branches. Niwa reads them and never changes them.</p>']
+    if preview_error:
+        parts.append('<p class="none blogerr">No Preview buttons: <code>NIWA_BLOG_PREVIEW_URL</code> was ignored because '
+                     '%s. Fix it and restart Niwa.</p>' % e(preview_error))
     if blog.error:
         parts.append('<p class="none blogerr">The last fetch failed: %s. Niwa tries again at the next poll.</p>' % e(blog.error))
     shown = 0

@@ -3934,9 +3934,13 @@ class BlogSourceTest(unittest.TestCase):
         pp = self.blog_mod.preview_prefix
         self.assertEqual((pp(""), pp("https://preview.example/"), pp("http://192.0.2.5:4000/drafts")),
                          ("", "https://preview.example", "http://192.0.2.5:4000/drafts"))
-        for bad in ("preview.example", "ftp://p.example", "https://p.example/?a=1", "https://u:p@p.example"):
-            with self.assertRaises(SystemExit, msg=bad):
+        for bad, why in (("preview.example", "http"), ("ftp://p.example", "http"), ("https://p.example/?a=1", "query"),
+                         ("https://p.example/#top", "fragment"), ("https://u:s3cr3tvalue@p.example", "password"),
+                         ("https:///nohost", "host name"), ("http://[p.example", "valid address")):
+            with self.assertRaises(self.blog_mod.BlogError, msg=bad) as cm:
                 pp(bad)
+            self.assertIn(why, str(cm.exception))
+            self.assertNotIn("p.example", str(cm.exception))                  # the reason, never the value
 
     def test_unset_it_is_off(self):
         self.assertIsNone(niwa.blog)
@@ -3960,9 +3964,40 @@ class BlogSourceTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("NIWA_BLOG_REPO_URL must not carry a password or token", r.stderr)
         self.assertNotIn("s3cr3tvalue", r.stderr + r.stdout)
-        r = run(NIWA_BLOG_PREVIEW_URL="preview.example")
-        self.assertIn("NIWA_BLOG_PREVIEW_URL must be an http(s) address", r.stderr)
-        self.assertNotIn("Traceback", r.stderr)
+
+
+    def test_a_mistyped_preview_url_never_stops_niwa(self):
+        d = tempfile.mkdtemp(prefix="niwa-blog-", dir=TMP)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("NIWA_BLOG", "MACHIYA_"))}
+        env.update(NIWA_DB=os.path.join(d, "niwa.sqlite3"))
+        code = ("import niwa; print(repr(niwa.BLOG_PREVIEW), repr(niwa.BLOG_PREVIEW_ERROR)); "
+                "print(niwa.blog_start_line())")
+        run = lambda **extra: subprocess.run([sys.executable, "-c", code], cwd=os.path.join(HERE, "..", "app"),
+                                             env=dict(env, **extra), capture_output=True, text=True, timeout=60)
+        bad = "https://me:s3cr3tvalue@preview.example/?x=1"
+        r = run(NIWA_BLOG_PREVIEW_URL=bad)                                    # the blog off: not even read
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-2:], [
+            "'' ''", "niwa: NIWA_BLOG_SSH_KEY_FILE and NIWA_BLOG_PREVIEW_URL are used only with NIWA_BLOG_REPO_URL"])
+        r = run(NIWA_BLOG_REPO_URL=self.url, NIWA_BLOG_PREVIEW_URL=bad)       # the blog on: previews off, and why
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-2], "'' 'it must not carry a user name or password'")
+        self.assertTrue(r.stdout.splitlines()[-1].endswith(
+            "; previews off: NIWA_BLOG_PREVIEW_URL ignored, it must not carry a user name or password"), r.stdout)
+        self.assertNotIn("s3cr3tvalue", r.stdout + r.stderr)
+        self.assertNotIn("preview.example", r.stdout + r.stderr)
+        r = run(NIWA_BLOG_REPO_URL=self.url, NIWA_BLOG_PREVIEW_URL="preview.example")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(r.stdout.splitlines()[-1].endswith(
+            "; previews off: NIWA_BLOG_PREVIEW_URL ignored, it must start with http:// or https://"), r.stdout)
+        r = run(NIWA_BLOG_REPO_URL=self.url, NIWA_BLOG_PREVIEW_URL="https://preview.example/drafts/")   # a good one
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-2], "'https://preview.example/drafts' ''")
+        self.assertTrue(r.stdout.splitlines()[-1].endswith("; previews https://preview.example/drafts"), r.stdout)
+        r = run(NIWA_BLOG_REPO_URL=self.url)
+        self.assertTrue(r.stdout.splitlines()[-1].endswith("; previews off"), r.stdout)
+        r = run()
+        self.assertEqual(r.stdout.splitlines()[-1], "None")
 
 
 class BlogTabTest(unittest.TestCase):
@@ -4046,6 +4081,17 @@ class BlogTabTest(unittest.TestCase):
             body = req("/blog")[1]
         self.assertNotIn(">Preview</a>", body)
         self.assertIn("Washi glue", body)
+        self.assertNotIn("NIWA_BLOG_PREVIEW_URL", body)                       # unset: no note
+
+    def test_an_ignored_preview_url_says_why(self):
+        with mock.patch.object(niwa, "BLOG_PREVIEW", ""), \
+                mock.patch.object(niwa, "BLOG_PREVIEW_ERROR", "it must start with http:// or https://"):
+            body = req("/blog")[1]
+        self.assertNotIn(">Preview</a>", body)
+        self.assertIn('<p class="none blogerr">No Preview buttons: <code>NIWA_BLOG_PREVIEW_URL</code> was ignored because '
+                      'it must start with http:// or https://. Fix it and restart Niwa.</p>', body)
+        self.assertIn("Washi glue", body)
+        self.assertNotIn("was ignored", req("/blog")[1])                       # a good URL: no note, buttons as before
 
     def test_a_place_for_the_approval_and_nothing_in_it_yet(self):
         import gmodern
