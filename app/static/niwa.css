@@ -175,6 +175,8 @@ ul.checklist .how { display: block; margin-top: 2px; color: var(--menu-muted, va
 /* ---- the Blog tab: the blog's drafts and posts, the owner's only. Text on a card uses the colours the contrast test
    checks there (--fg2, --menu-muted); the fetch error is --red on the page. ---- */
 .blogrow .meta time { font-variant-numeric: tabular-nums; }
+.blogrow .bcard { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.blogrow .bwhen { font-size: var(--fs-s); color: var(--fg2); font-variant-numeric: tabular-nums; }
 .blogrow .bstate { margin: 6px 0 0; font-size: var(--fs-s); color: var(--fg2); }
 .blogrow .findings { margin-top: 6px; font-size: var(--fs-s); color: var(--fg2); }
 .blogrow .findings summary { cursor: pointer; }

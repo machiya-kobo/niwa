@@ -106,7 +106,7 @@ Ctrl-C stops it, and `rm -rf demo-vault demo-vault.git demo-data` cleans up.
 - **Point it at your own vault:** [a deploy key and a few settings](docs/install.md#your-own-vault).
 - **Let people in, or open a public garden:** [docs/access.md](docs/access.md).
 - **Run it with the rest of Machiya:** [the stack](docs/install.md#as-part-of-the-machiya-stack).
-- **See your blog's drafts and posts on the desk:** [four settings](docs/settings.md#your-blog), [the Blog tab](docs/blog.md).
+- **See your blog's drafts and posts on the desk, and publish a draft:** [its settings](docs/settings.md#your-blog), [the Blog tab](docs/blog.md).
 - **Every setting:** [docs/settings.md](docs/settings.md).
 - **The API:** [docs/api.md](docs/api.md). **The code:** [docs/layout.md](docs/layout.md).
 

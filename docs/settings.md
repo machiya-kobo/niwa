@@ -89,6 +89,7 @@ Optional: a Jekyll blog that is also an Obsidian vault, read as a second source 
 | `NIWA_BLOG_REPO_DIR` | `blog.git` beside `NIWA_DB` | the blog's bare clone. Its link records are `blog.sqlite3` beside `NIWA_DB` |
 | `NIWA_BLOG_PREVIEW_URL` | — | where previews of the blog are served, an http(s) address with or without a path. Each post links its preview: this plus the post's address, `/blog/YYYY/<slug>/`. Unset: no preview links. Not an http(s) address, or with a query, fragment or password: Niwa starts with no preview links and the Blog tab says why |
 | `NIWA_BLOG_WRITE_KEY_FILE` | — | a second deploy key, one that may push to the blog: it turns on the Publish button on drafts ([how](blog.md#publish-a-draft)). Niwa uses it only for that push, to `main`, as its own `sshCommand` with the same host-key handling as the read key. Unset: no button, no write path, and Niwa only reads the blog. A file Niwa can't read: Publish stays off and the start line says so |
+| `NIWA_BLOG_PUBLISH_STATE_URL` | `NIWA_BLOG_PREVIEW_URL` + `/_preview/publish.json` | where the blog's host publishes each held post's publish-approval state ([the format](https://github.com/machiya-kobo/machiya/blob/main/docs/contracts/blog.md#publish-card-state-read-by-niwa)). Niwa fetches it after each blog fetch, with a 5-second timeout, and shows it on held and unpublishing rows. Unset with no preview address: off. An address it can't use: off, and the start line says why |
 
 ### The Machiya stack and its apps
 

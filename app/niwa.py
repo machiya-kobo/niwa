@@ -35,6 +35,7 @@ from vaultkit import envfile
 ENV_FILE = envfile.load_for("niwa")
 
 import blog as blog_mod  # noqa: E402
+import blogcards  # noqa: E402
 import blogpublish  # noqa: E402
 import feed  # noqa: E402
 import gmodern  # noqa: E402
@@ -461,6 +462,7 @@ BLOG_DIR = os.environ.get("NIWA_BLOG_REPO_DIR", "").strip() or os.path.join(DATA
 BLOG_KEY = os.environ.get("NIWA_BLOG_SSH_KEY_FILE", "").strip()
 BLOG_KNOWN_HOSTS = os.environ.get("NIWA_BLOG_SSH_KNOWN_HOSTS", "").strip()
 BLOG_WRITE_KEY = os.environ.get("NIWA_BLOG_WRITE_KEY_FILE", "").strip()
+BLOG_CARDS_SET = os.environ.get("NIWA_BLOG_PUBLISH_STATE_URL", "").strip()
 # NIWA_BLOG_PREVIEW_URL is read only with the blog on, and a bad one turns previews off (BLOG_PREVIEW_ERROR, shown at
 # start and on the Blog tab) instead of stopping Niwa: it only adds Preview links to the owner's Blog tab, so a typo
 # there must never take the garden down. NIWA_BLOG_REPO_URL stays strict (BlogRepo refuses a URL with a password or
@@ -487,6 +489,17 @@ if blog is not None and BLOG_WRITE_KEY:
         blog_publisher = blogpublish.Publisher(blog, BLOG_WRITE_KEY, BLOG_KNOWN_HOSTS, AUTHOR)
     else:
         BLOG_PUBLISH_ERROR = "NIWA_BLOG_WRITE_KEY_FILE isn't a file Niwa can read"
+# Each held post's publish-card state (blogcards.py): NIWA_BLOG_PUBLISH_STATE_URL, else publish.json beside the
+# preview. Shown only, fetched in the blog's worker; a bad address turns it off, as a bad preview address does.
+BLOG_CARDS_ERROR = ""
+blog_cards = None
+if blog is not None:
+    try:
+        cards_url = blog_mod.preview_prefix(BLOG_CARDS_SET) if BLOG_CARDS_SET else \
+            (BLOG_PREVIEW + "/_preview/publish.json" if BLOG_PREVIEW else "")
+    except blog_mod.BlogError as exc:
+        cards_url, BLOG_CARDS_ERROR = "", str(exc)
+    blog_cards = blogcards.PublishState(cards_url) if cards_url else None
 shell.BLOG = blog is not None
 
 
@@ -501,10 +514,13 @@ def blog_start_line():
                   if BLOG_KNOWN_HOSTS and not BLOG_WRITE_KEY else "")
         mode = "Publish on drafts with its own write key" if blog_publisher is not None else \
             "read only (Publish off: %s)" % BLOG_PUBLISH_ERROR if BLOG_PUBLISH_ERROR else "read only"
-        return "niwa: blog %s, %s, cloned into %s%s; previews %s" % (redact(BLOG_URL), mode, BLOG_DIR, ssh, previews)
-    if BLOG_KEY or BLOG_KNOWN_HOSTS or BLOG_PREVIEW_SET or BLOG_WRITE_KEY:
-        return ("niwa: NIWA_BLOG_SSH_KEY_FILE, NIWA_BLOG_SSH_KNOWN_HOSTS, NIWA_BLOG_PREVIEW_URL and "
-                "NIWA_BLOG_WRITE_KEY_FILE are used only with NIWA_BLOG_REPO_URL")
+        cards = blog_cards.url if blog_cards is not None else \
+            "off: NIWA_BLOG_PUBLISH_STATE_URL ignored, %s" % BLOG_CARDS_ERROR if BLOG_CARDS_ERROR else "off"
+        return "niwa: blog %s, %s, cloned into %s%s; publish cards %s; previews %s" % (
+            redact(BLOG_URL), mode, BLOG_DIR, ssh, cards, previews)
+    if BLOG_KEY or BLOG_KNOWN_HOSTS or BLOG_PREVIEW_SET or BLOG_WRITE_KEY or BLOG_CARDS_SET:
+        return ("niwa: NIWA_BLOG_SSH_KEY_FILE, NIWA_BLOG_SSH_KNOWN_HOSTS, NIWA_BLOG_PREVIEW_URL, "
+                "NIWA_BLOG_WRITE_KEY_FILE and NIWA_BLOG_PUBLISH_STATE_URL are used only with NIWA_BLOG_REPO_URL")
     return None
 
 
@@ -938,7 +954,8 @@ def make_handler(listener):
                 self.send(200, gmodern.queue(ctx, base, garden, cards), headers=[NO_STORE])   # unpublished notes
             elif gpath == "/blog" and blog is not None:     # the blog's drafts and posts: the owner's, never on a device
                 self.send(200, gmodern.blog_page(ctx, base, blog, BLOG_PREVIEW, garden.deny, blog_links,
-                                                    BLOG_PREVIEW_ERROR, publish=blog_publisher is not None),
+                                                    BLOG_PREVIEW_ERROR, publish=blog_publisher is not None,
+                                                    cards=blog_cards.cards if blog_cards is not None else None),
                           headers=[NO_STORE])
             elif gpath.startswith("/a/"):
                 full = garden.asset_path(gpath[3:])
@@ -1309,6 +1326,7 @@ def blog_status(owner):
     out = blog.status(owner)
     if owner:
         out["publish"] = blog_publisher is not None
+        out["publish_state"] = blog_cards.status() if blog_cards is not None else "off"
     return out
 
 
@@ -1357,7 +1375,8 @@ def main():
     if line:
         print(line, flush=True)
     if blog is not None:
-        threading.Thread(target=blog.worker, args=(POLL,), daemon=True).start()
+        threading.Thread(target=blog.worker, args=(POLL, blog_cards.refresh if blog_cards is not None else None),
+                         daemon=True).start()
         threading.Thread(target=blog_link_worker, daemon=True).start()
     if PUBLIC_PORT:
         print("niwa: public garden on %s:%d as %s (published notes only; %s)" % (

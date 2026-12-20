@@ -292,9 +292,16 @@ class BlogRepo:
                 print("niwa: blog: %s" % self.error, flush=True)
         return not self.error
 
-    def worker(self, every):
+    def worker(self, every, after=None):
+        """Fetch every `every` seconds; after(), if given, runs after each fetch (the publish-card state), and its
+        failure never stops the fetches."""
         while True:
             self.sync()
+            if after is not None:
+                try:
+                    after()
+                except Exception as err:
+                    print("niwa: blog: %s" % str(err)[:200], flush=True)
             time.sleep(every)
 
     def rev(self, ref):

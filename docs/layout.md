@@ -4,6 +4,7 @@
 
 - `app/niwa.py` — the server: settings, listeners, routes, forms, sync, status
 - `app/blog.py` — the blog as a second, read-only source: its bare clone, the post states from `main` and `publish`, and each post's findings ([blog.md](blog.md))
+- `app/blogcards.py` — each held post's publish-approval state, read from the blog host's `_preview/publish.json` in the background and shown on the Blog tab ([blog.md](blog.md))
 - `app/blogpublish.py` — the Publish button's one write to the blog: `published: true` on a draft, as one commit pushed to `main` with its own key and verbs ([blog.md](blog.md#publish-a-draft))
 - `app/check.py` — `niwa check FILE...` (`python3 app/niwa.py check`): the pre-publish scan and the link check on files, for a blog's prepare step ([blog.md](blog.md))
 - `app/garden.py` — the garden over [vaultkit](https://github.com/machiya-kobo/machiya/blob/main/docs/vaultkit.md)'s `Vault`: published notes, relations, the pre-publish check, the queue

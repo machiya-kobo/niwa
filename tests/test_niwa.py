@@ -4076,8 +4076,8 @@ class BlogSourceTest(unittest.TestCase):
         r = run(NIWA_BLOG_PREVIEW_URL=bad)                                    # the blog off: not even read
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[-2:], [
-            "'' ''", "niwa: NIWA_BLOG_SSH_KEY_FILE, NIWA_BLOG_SSH_KNOWN_HOSTS, NIWA_BLOG_PREVIEW_URL and "
-                     "NIWA_BLOG_WRITE_KEY_FILE are used only with NIWA_BLOG_REPO_URL"])
+            "'' ''", "niwa: NIWA_BLOG_SSH_KEY_FILE, NIWA_BLOG_SSH_KNOWN_HOSTS, NIWA_BLOG_PREVIEW_URL, "
+                     "NIWA_BLOG_WRITE_KEY_FILE and NIWA_BLOG_PUBLISH_STATE_URL are used only with NIWA_BLOG_REPO_URL"])
         r = run(NIWA_BLOG_REPO_URL=self.url, NIWA_BLOG_PREVIEW_URL=bad)       # the blog on: previews off, and why
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[-2], "'' 'it must not carry a user name or password'")
@@ -4664,4 +4664,169 @@ class BlogPublishPageTest(unittest.TestCase):
         self.assertIn(", read only, cloned into", r.stdout.splitlines()[-1])
         r = run(NIWA_BLOG_WRITE_KEY_FILE=key)
         self.assertEqual(r.stdout.splitlines()[-2:], ["False", "niwa: NIWA_BLOG_SSH_KEY_FILE, NIWA_BLOG_SSH_KNOWN_HOSTS, "
-                         "NIWA_BLOG_PREVIEW_URL and NIWA_BLOG_WRITE_KEY_FILE are used only with NIWA_BLOG_REPO_URL"])
+                         "NIWA_BLOG_PREVIEW_URL, NIWA_BLOG_WRITE_KEY_FILE and NIWA_BLOG_PUBLISH_STATE_URL are used only "
+                         "with NIWA_BLOG_REPO_URL"])
+
+
+class BlogCardsTest(unittest.TestCase):
+    """blogcards.py: each held post's publish-card state from the blog host's _preview/publish.json, fetched in the
+    blog's worker and only shown; missing or bad means nothing to show and one line in the owner's status."""
+    HELD, GONE = "_posts/2026/2026-12-18-washi-glue.md", "_posts/2026/2026-09-30-the-first-lantern.md"
+
+    @classmethod
+    def setUpClass(cls):
+        import blog
+        import blogcards
+        cls.bc = blogcards
+        cls.dir = tempfile.mkdtemp(dir=TMP)
+        _, url = demo_blog(cls.dir)
+        cls.blog = blog.BlogRepo(url, os.path.join(cls.dir, "clone.git"))
+        assert cls.blog.sync(), cls.blog.error
+        cls.answers = {}
+
+        class Host(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                status, body = cls.answers.get(self.path, (404, b"not found"))
+                self.send_response(status)
+                if status in (301, 302):
+                    self.send_header("Location", "/_preview/publish.json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+        cls.host = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Host)
+        threading.Thread(target=cls.host.serve_forever, daemon=True).start()
+        cls.base = "http://127.0.0.1:%d" % cls.host.server_address[1]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.host.shutdown()
+
+    def state(self, doc, path="/_preview/publish.json", status=200):
+        self.answers[path] = (status, doc if isinstance(doc, bytes) else json.dumps(doc).encode())
+        cards = self.bc.PublishState(self.base + path)
+        with mock.patch.object(sys, "stdout", io.StringIO()):
+            cards.refresh()
+        return cards
+
+    def page(self, cards):
+        with mock.patch.object(niwa, "blog", self.blog), mock.patch.object(niwa.shell, "BLOG", True), \
+                mock.patch.object(niwa, "blog_cards", cards):
+            return req("/blog")[1]
+
+    def test_each_state_on_held_and_unpublishing_rows(self):
+        names = {"pending": "Waiting for Approval", "approved": "Approved", "declined": "Declined", "expired": "Expired",
+                 "published": "Published"}
+        chips = {"pending": "chip", "approved": "chip chk-ok", "published": "chip chk-ok", "declined": "chip chk-err",
+                 "expired": "chip chk-warn"}
+        for state, label in names.items():
+            answered = None if state == "pending" else "2026-12-19T08:30:00Z"
+            cards = self.state({"posts": {
+                self.HELD: {"state": state, "approval": "a1", "asked": "2026-12-18T20:00:00Z", "answered": answered},
+                self.GONE: {"state": state, "approval": "a2", "asked": None, "answered": None},
+                "_drafts/Night market.md": {"state": state, "asked": "2026-12-18T20:00:00Z"},     # never on a draft
+                "_posts/2026/2026-10-14-bamboo-ribs.md": {"state": state}}, "extra": "additive"})  # nor a live post
+            self.assertEqual(cards.status(), "4 posts")
+            body = self.page(cards)
+            held = BlogTabTest.section(None, body, "held")
+            when = "2026-12-18T20:00:00Z" if state == "pending" else "2026-12-19T08:30:00Z"
+            self.assertIn('<span class="bcard"><span class="%s">%s</span> <time class="bwhen" datetime="%s">%s UTC</time>'
+                          '</span>' % (chips[state], label, when, when[:10] + " " + when[11:16]), held)
+            self.assertIn('<span class="bcard"><span class="%s">%s</span></span>' % (chips[state], label),
+                          BlogTabTest.section(None, body, "unpublishing"))              # no time: none shown
+            for other in ("draft", "live", "ready"):
+                self.assertNotIn('class="bcard"', BlogTabTest.section(None, body, other), (state, other))
+
+    def test_missing_or_bad_shows_nothing_and_one_status_line(self):
+        cases = [
+            (None, "/missing.json", 404, "publish.json: HTTP 404"),
+            (b"oops", "/err.json", 500, "publish.json: HTTP 500"),
+            (b"{}", "/moved.json", 302, "publish.json: HTTP 302"),                  # never followed
+            (b"{not json", "/bad.json", 200, "publish.json: not the contract's JSON"),
+            ({"posts": []}, "/shape.json", 200, "publish.json: not the contract's JSON (no posts object)"),
+            ({"posts": {self.HELD: {"state": "maybe"}}}, "/unknown.json", 200, "0 posts"),   # an unknown state
+            ({"posts": {"_posts/elsewhere.md": {"state": "approved"}}}, "/other.json", 200, "1 post"),   # not this post
+            ({"posts": {self.HELD: {"state": "approved", "asked": "yesterday", "answered": 5}}}, "/times.json", 200,
+             "1 post"),
+        ]
+        for doc, path, status, line in cases:
+            if doc is None:
+                cards = self.bc.PublishState(self.base + path)
+                with mock.patch.object(sys, "stdout", io.StringIO()):
+                    cards.refresh()
+            else:
+                cards = self.state(doc, path, status)
+            self.assertTrue(cards.status().startswith(line), (path, cards.status()))
+            body = self.page(cards)
+            self.assertNotIn("blogerr", body, path)                                  # not an error on the tab
+            held = BlogTabTest.section(None, body, "held")
+            if path == "/times.json":                                                # bad times: the state, no time
+                self.assertIn('<span class="bcard"><span class="chip chk-ok">Approved</span></span>', held)
+            else:
+                self.assertNotIn('class="bcard"', body, path)
+            with mock.patch.object(niwa, "blog", self.blog), mock.patch.object(niwa, "blog_cards", cards):
+                self.assertTrue(niwa.status(owner=True)["blog"]["publish_state"].startswith(line))
+                self.assertNotIn("publish_state", niwa.status(owner=False)["blog"])
+        cards = self.bc.PublishState("http://127.0.0.1:9/_preview/publish.json")       # nothing listens
+        with mock.patch.object(sys, "stdout", io.StringIO()) as out:
+            cards.refresh()
+            cards.refresh()
+        self.assertTrue(cards.status().startswith("publish.json: unreachable"), cards.status())
+        self.assertEqual(out.getvalue().count("\n"), 1)                              # one log line, not one a poll
+        with mock.patch.object(niwa, "blog", self.blog), mock.patch.object(niwa, "blog_cards", None):
+            self.assertEqual(niwa.status(owner=True)["blog"]["publish_state"], "off")
+
+    def test_it_is_fetched_in_the_blogs_worker_never_on_a_page_request(self):
+        cards = self.state({"posts": {self.HELD: {"state": "approved", "answered": "2026-12-19T08:30:00Z"}}})
+        never = mock.Mock(side_effect=AssertionError("fetched on a page"))
+        with mock.patch.object(self.bc, "urllib", mock.Mock(request=mock.Mock(build_opener=never, urlopen=never))), \
+                mock.patch.object(cards, "refresh", never):
+            body = self.page(cards)
+        self.assertIn("Approved", BlogTabTest.section(None, body, "held"))
+        self.assertEqual(never.call_count, 0)
+        order = []
+
+        class Stop(Exception):
+            pass
+        with mock.patch.object(self.blog, "sync", lambda: order.append("sync")), \
+                mock.patch.object(self.blog_mod().time, "sleep", side_effect=Stop):
+            with self.assertRaises(Stop):
+                self.blog.worker(60, lambda: order.append("cards"))
+        self.assertEqual(order, ["sync", "cards"])
+        with mock.patch.object(self.blog, "sync", lambda: None), \
+                mock.patch.object(self.blog_mod().time, "sleep", side_effect=Stop), \
+                mock.patch.object(sys, "stdout", io.StringIO()) as out:
+            with self.assertRaises(Stop):                                    # a failing after() never stops the fetches
+                self.blog.worker(60, mock.Mock(side_effect=RuntimeError("boom")))
+        self.assertIn("niwa: blog: boom", out.getvalue())
+        self.assertEqual(self.bc.TIMEOUT, 5)
+
+    def blog_mod(self):
+        import blog
+        return blog
+
+    def test_the_address(self):
+        d = tempfile.mkdtemp(prefix="niwa-cards-", dir=TMP)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("NIWA_BLOG", "MACHIYA_"))}
+        env.update(NIWA_DB=os.path.join(d, "niwa.sqlite3"), NIWA_BLOG_REPO_URL=self.blog.url)
+        code = "import niwa; c = niwa.blog_cards; print(c and c.url); print(niwa.blog_start_line())"
+        run = lambda **extra: subprocess.run([sys.executable, "-c", code], cwd=os.path.join(HERE, "..", "app"),
+                                             env=dict(env, **extra), capture_output=True, text=True, timeout=60)
+        r = run(NIWA_BLOG_PREVIEW_URL="https://preview.example/drafts/")
+        self.assertEqual(r.stdout.splitlines()[-2], "https://preview.example/drafts/_preview/publish.json", r.stderr)
+        self.assertIn("; publish cards https://preview.example/drafts/_preview/publish.json; previews", r.stdout)
+        r = run(NIWA_BLOG_PREVIEW_URL="https://preview.example", NIWA_BLOG_PUBLISH_STATE_URL="https://cards.example/p.json")
+        self.assertEqual(r.stdout.splitlines()[-2], "https://cards.example/p.json")
+        r = run(NIWA_BLOG_PUBLISH_STATE_URL="https://cards.example/p.json")                  # no preview needed
+        self.assertEqual(r.stdout.splitlines()[-2], "https://cards.example/p.json")
+        r = run()
+        self.assertEqual(r.stdout.splitlines()[-2], "None")
+        self.assertIn("; publish cards off; previews off", r.stdout)
+        r = run(NIWA_BLOG_PREVIEW_URL="https://preview.example", NIWA_BLOG_PUBLISH_STATE_URL="https://u:s3cr3tvalue@c.example/")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-2], "None")                          # a bad one: off, never the value
+        self.assertIn("; publish cards off: NIWA_BLOG_PUBLISH_STATE_URL ignored, it must not carry a user name or "
+                      "password;", r.stdout)
+        self.assertNotIn("s3cr3tvalue", r.stdout + r.stderr)

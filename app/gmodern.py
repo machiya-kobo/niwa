@@ -588,6 +588,7 @@ def desk(ctx, base, g, cards, day=None):
 # -- the blog: its drafts and posts, read from the blog repo (blog.py), the owner's only ------------------------------
 
 import blog as blog_mod  # noqa: E402
+import blogcards  # noqa: E402
 
 BLOG_SECTIONS = [       # (state, heading, the line each row says about where it is)
     ("held", "Waiting for Approval", "Waiting for its publish approval."),
@@ -598,9 +599,20 @@ BLOG_SECTIONS = [       # (state, heading, the line each row says about where it
 ]
 
 
-def blog_approval(post):
-    """The place on a row for its publish approval's state (the next step of the blog's desk). Nothing yet."""
-    return ""
+BLOG_CARD_CHIP = {"pending": "", "approved": " chk-ok", "published": " chk-ok", "declined": " chk-err",
+                  "expired": " chk-warn"}
+
+
+def blog_approval(post, card=None):
+    """A held or unpublishing row's publish-card state (blogcards.py): its label and, where there is one, its time
+    (asked while pending, else answered). Nothing for other rows, a post publish.json doesn't name, or no file."""
+    if not card or post.state not in ("held", "unpublishing"):
+        return ""
+    t = card["asked"] if card["state"] == "pending" else (card["answered"] or card["asked"])
+    at = (' <time class="bwhen" datetime="%s">%s</time>' % (t.strftime("%Y-%m-%dT%H:%M:%SZ"), t.strftime("%Y-%m-%d %H:%M UTC"))
+          if t else "")
+    return '<span class="bcard"><span class="chip%s">%s</span>%s</span>' % (
+        BLOG_CARD_CHIP[card["state"]], blogcards.LABELS[card["state"]], at)
 
 
 def blog_findings(found):
@@ -629,7 +641,7 @@ def blog_publish_form(base, post, confirm=False, label="Publish"):
                label))
 
 
-def blog_row(post, line, preview, found, live, base="", publish=False):
+def blog_row(post, line, preview, found, live, base="", publish=False, card=None):
     title = e(post.title)
     link = (preview + post.url) if preview else ""
     chips = ['<time datetime="%s">%s</time>' % (e(post.date), e(post.date))]
@@ -639,7 +651,7 @@ def blog_row(post, line, preview, found, live, base="", publish=False):
     chip, details = blog_findings(found) if (found or not live) else ("", "")
     if chip:
         chips.append(chip)
-    acts = blog_approval(post) + ('<a class="button" href="%s">Preview</a>' % e(link) if link else "")
+    acts = blog_approval(post, card) + ('<a class="button" href="%s">Preview</a>' % e(link) if link else "")
     if publish and post.state == "draft":
         acts += blog_publish_form(base, post)
     return ('<li class="card qrow blogrow"><div class="qmain"><span class="title">%s</span>%s<div class="meta">%s</div>%s%s</div>'
@@ -648,10 +660,11 @@ def blog_row(post, line, preview, found, live, base="", publish=False):
                          ('<div class="qacts">%s</div>' % acts) if acts else ""))
 
 
-def blog_page(ctx, base, blog, preview="", deny=None, links=None, preview_error="", publish=False):
+def blog_page(ctx, base, blog, preview="", deny=None, links=None, preview_error="", publish=False, cards=None):
     """/blog: the blog's drafts and posts by state (Machiya's docs/contracts/blog.md), each with its findings and a
     preview link, and with publish (the write key) a Publish button on each draft. The page itself writes nothing.
-    preview_error: why NIWA_BLOG_PREVIEW_URL was ignored."""
+    preview_error: why NIWA_BLOG_PREVIEW_URL was ignored. cards: the publish-card states, {path: card}, as last
+    fetched (never fetched here)."""
     listed = blog.listed()
     intro = ("Your blog&rsquo;s drafts and posts, from its <code>main</code> and <code>publish</code> branches. "
              + ("Publish on a draft sets it to <code>published: true</code> on <code>main</code>. Niwa changes "
@@ -669,8 +682,8 @@ def blog_page(ctx, base, blog, preview="", deny=None, links=None, preview_error=
             continue
         shown += len(posts)
         live = state == "live"
-        rows = "".join(blog_row(p, line, preview, blog_mod.findings(p, deny, links), live, base, publish)
-                       for p in posts)
+        rows = "".join(blog_row(p, line, preview, blog_mod.findings(p, deny, links), live, base, publish,
+                                (cards or {}).get(p.path)) for p in posts)
         more = ' <span class="seclink">the %d most recent</span>' % blog_mod.LIVE_ROWS if live and len(posts) >= blog_mod.LIVE_ROWS else ""
         parts.append(section('%s <span class="chip">%d</span>%s' % (heading, len(posts), more), "",
                              '<ul class="cards qlist">%s</ul>' % rows, "blog-" + state))
