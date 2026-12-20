@@ -2469,7 +2469,17 @@ class WriteTest(unittest.TestCase):
         niwa.sync.push()
         self.assertEqual(niwa.sync.ahead(), 0)
 
+    def put_back(self):
+        """Paper lanterns as the desk and landing tests expect it (unpublished, the default stage), pushed: the garden is
+        shared, and pytest runs this class before theirs, unittest after."""
+        req("/meta", {"rel": "Notes/Paper lanterns.md", "growth": "", "confidence": ""})
+        req("/publish", {"rel": "Notes/Paper lanterns.md", "on": "0"})
+        self.sync()
+        niwa.garden.index()                                                # the pulled revision, as a page would see it
+        self.assertFalse(niwa.garden.get("Notes/Paper lanterns").published)
+
     def test_publish_meta_and_push(self):
+        self.addCleanup(self.put_back)
         status, _ = req("/publish", {"rel": "Notes/Paper lanterns.md", "on": "1", "confirm": "1"})
         self.assertEqual(status, 302)
         self.assertTrue(niwa.garden.get("Notes/Paper lanterns").published)       # visible before the commit
@@ -2505,8 +2515,13 @@ class WriteTest(unittest.TestCase):
         data = json.loads(body)
         self.assertEqual(data["days"], 60)
         self.assertEqual(set(data), {"suggestions", "days"})
-        by_path = {s["path"]: s for s in data["suggestions"]}
-        self.assertIn(by_path["Notes/Paper lanterns.md"]["agent"], ("agent-a", "bot"))   # the pre-split history event (or a later test's)
+        old = [e for e in niwa.state.events(since="2026-09-01", until="2026-10-01", etype="suggest")
+               if e.get("path") == "Notes/Paper lanterns.md"]
+        self.assertEqual([e["agent"] for e in old], ["agent-a"])          # the pre-split history is read; it's older
+        self.assertEqual(req("/api/suggest", json_body={"path": "Notes/Paper lanterns.md", "reason": "nice"},   # than the
+                             origin=False, agent="agent-a")[0], 201)      # 60 days listed, so suggest it again here
+        by_path = {s["path"]: s for s in json.loads(req("/api/suggestions")[1])["suggestions"]}
+        self.assertEqual(by_path["Notes/Paper lanterns.md"]["agent"], "agent-a")
         self.assertEqual(set(by_path["Notes/Paper lanterns.md"]), {"path", "reason", "agent", "date"})
         self.assertEqual(req("/api/suggest", json_body={"path": "Projects/Lantern.md", "reason": "ready"},
                              origin=False, agent="agent-b")[0], 201)
@@ -3384,6 +3399,7 @@ class DeskTest(unittest.TestCase):
     def test_plant_lists_suggestions_first_and_links_the_queue_past_a_few(self):
         import gmodern
         g = niwa.garden
+        g.index()                       # the notes as the desk sees them (it indexes first), not what a test left behind
         waiting = [n for ns in gmodern.queue_groups(g, {}, {}).values() for n in ns if n.rel not in g.held]
         last = sorted(waiting, key=lambda n: n.title.lower())[-1]
         order = gmodern.to_plant(g, {last.rel: {"who": "bot", "reason": "", "date": "2026-10-01"}}, {})
