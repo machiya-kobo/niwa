@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md)
 
-Most installs set a handful of the settings under [Basics](#basics). The rest are under [Advanced](#advanced), by topic: where Niwa runs, [Nogon sign-in](#sign-in-nogon), [the identity file](#sign-in-identity-file-proxy-header-open-mode), the [public garden](#public-garden), [link checking](#link-checking) and [the Machiya stack](#the-machiya-stack-and-its-apps).
+Most installs set a handful of the settings under [Basics](#basics). The rest are under [Advanced](#advanced), by topic: where Niwa runs, [Nogon sign-in](#sign-in-nogon), [the identity file](#sign-in-identity-file-proxy-header-open-mode), the [public garden](#public-garden), [link checking](#link-checking), [your blog](#your-blog) and [the Machiya stack](#the-machiya-stack-and-its-apps).
 
 **Hister is now Nogon** (0.19.0): the settings are `NIWA_NOGON_*` and `NIWA_AUTH=nogon`. Since 0.20.0 the old `NIWA_HISTER_*` names and `NIWA_AUTH=hister` are no longer read: set on its own, an old name stops Niwa at start, naming the new one. Beside its new name it is ignored, with a note in the log. A `NIWA_NOGON_*` that is set wins, even when it is empty.
 
@@ -76,6 +76,17 @@ What a normal install sets. Everything else has a default that works.
 | `NIWA_SKIP_HOSTS` | — | host names (comma-separated; each matches itself and its subdomains) the link checker never visits, on top of `localhost`, `*.ts.net` and every private, loopback or link-local IP address |
 | `NIWA_COLD_MAP` | — | optional: the URL of a JSON map of static page snapshots, `{"urls": {norm(url): {"snapshot", "date"}}}` (keys from `app/urlnorm.py`), used as the owner's private copy of a link |
 | `NIWA_NOGON_SAVE` | — | `1`, `on` or `true`: link rot may index a live link into Nogon when Nogon doesn't have it. Unset: Nogon is only looked up (the owner's copy is shown), never written to |
+
+### Your blog
+
+Optional: a Jekyll blog that is also an Obsidian vault, read as a second source ([blog.md](blog.md)). Niwa only reads it. Unset, nothing changes.
+
+| Env | Default | |
+|---|---|---|
+| `NIWA_BLOG_REPO_URL` | — | the blog repo's clone URL (ssh, https or file). Niwa fetches its `main` and `publish` branches every `NIWA_POLL` seconds and never commits or pushes to it. A URL with a password or token refuses to start: use ssh and a deploy key |
+| `NIWA_BLOG_SSH_KEY_FILE` | — | a deploy key for the blog alone (read-only is enough), set as the blog clone's own `core.sshCommand`. The vault's clone keeps `GIT_SSH_COMMAND`. Unset: the blog clone uses the same ssh as the vault |
+| `NIWA_BLOG_REPO_DIR` | `blog.git` beside `NIWA_DB` | the blog's bare clone. Its link records are `blog.sqlite3` beside `NIWA_DB` |
+| `NIWA_BLOG_PREVIEW_URL` | — | where previews of the blog are served, an http(s) address with or without a path. Each post links its preview: this plus the post's address, `/blog/YYYY/<slug>/`. Unset: no preview links |
 
 ### The Machiya stack and its apps
 

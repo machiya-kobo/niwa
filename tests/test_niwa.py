@@ -3714,3 +3714,188 @@ class CheckCommandTest(unittest.TestCase):
         r = subprocess.run([sys.executable, os.path.join(HERE, "..", "app", "check.py"), "--no-network", post],
                            capture_output=True, text=True, env=env, cwd=self.dir, timeout=60)
         self.assertEqual(r.returncode, 1, r.stderr)
+
+
+def demo_blog(where):
+    """tools/demo-blog's example blog under `where`: (working repo, bare remote URL)."""
+    root = os.path.join(where, "blog")
+    subprocess.run([sys.executable, os.path.join(HERE, "..", "tools", "demo-blog"), root, "--bare"], check=True,
+                   capture_output=True)
+    return root, "file://" + root + ".git"
+
+
+class BlogSourceTest(unittest.TestCase):
+    """blog.py: the blog repo as a second source (Machiya's docs/contracts/blog.md), fetched and read, never written."""
+
+    @classmethod
+    def setUpClass(cls):
+        import blog
+        cls.blog_mod = blog
+        cls.dir = tempfile.mkdtemp(dir=TMP)
+        cls.work, cls.url = demo_blog(cls.dir)
+
+    def repo(self, name="clone.git", key=""):
+        return self.blog_mod.BlogRepo(self.url, os.path.join(self.dir, name), key)
+
+    def test_every_state_from_main_and_publish(self):
+        import datetime
+        b = self.repo()
+        self.assertTrue(b.sync(), b.error)
+        got = {s: [(p.path, p.title, p.date, p.url) for p in ps] for s, ps in b.listed(datetime.date(2026, 12, 21)).items()}
+        self.assertEqual(got, {
+            "held": [("_posts/2026/2026-12-18-washi-glue.md", "Washi glue", "2026-12-18", "/blog/2026/washi-glue/")],
+            "unpublishing": [("_posts/2026/2026-09-30-the-first-lantern.md", "The first lantern", "2026-09-30",
+                              "/blog/2026/the-first-lantern/")],
+            "ready": [("_drafts/Lantern stand.md", "A stand for the lantern", "2026-12-20", "/blog/2026/lantern-stand/")],
+            "draft": [("_drafts/Night market.md", "Night market", "2026-12-21", "/blog/2026/night-market/")],  # no date: today
+            "live": [("_posts/2026/2026-11-02-folding-a-paper-lantern.md", "Folding a paper lantern", "2026-11-02",
+                      "/blog/2026/folding-a-paper-lantern/"),
+                     ("_posts/2026/2026-10-14-bamboo-ribs.md", "Bamboo ribs", "2026-10-14", "/blog/2026/bamboo-ribs/"),
+                     ("_posts/2025/2025-06-01-a-trip-to-kyoto.md", "A trip to Kyoto", "2025-06-01", "/blog/2025/a-trip-to-kyoto/"),
+                     ("_posts/2008/2008-03-01-old-workshop-notes.html", "Old workshop notes", "2008-03-01",
+                      "/blog/2008/old-workshop-notes/")]})
+        paths = [p.path for p in b.posts()]
+        for skipped in ("_templates/Post.md", "_drafts/Night market (phone conflict 2026-12-19).md", "index.md",
+                        "_pages/about.md"):
+            self.assertNotIn(skipped, paths)
+        stand = next(p for p in b.posts() if p.state == "ready")
+        self.assertEqual((stand.tags, stand.category, stand.description), (["cedar", "joinery"], "woodwork",
+                                                                           "Cedar, two joints, no nails."))
+        with mock.patch.object(self.blog_mod, "LIVE_ROWS", 2):
+            self.assertEqual([p.slug for p in b.listed()["live"]], ["folding-a-paper-lantern", "bamboo-ribs"])
+
+    def test_a_drafts_slug_is_the_one_prepare_would_make(self):
+        import datetime
+        c = lambda text, name="x.md": self.blog_mod.classify("_drafts/" + name, text, False, datetime.date(2026, 1, 2))
+        self.assertEqual(c("---\ntitle: \"Hello, World: Part 2!\"\n---\n").url, "/blog/2026/hello-world-part-2/")
+        self.assertEqual(c("---\ntitle: T\nslug: My Own  Slug\ndate: 2025-03-04\n---\n").url, "/blog/2025/my-own-slug/")
+        self.assertEqual(c("no front matter\n", "Café — notes.md").url, "/blog/2026/café-notes/")    # the file name
+        self.assertEqual(c("---\npublished: \"true\"\n---\n").state, "ready")
+        self.assertEqual(c("---\npublished: false\n---\n").state, "draft")
+        bad = c("---\ntitle: [unclosed\npublished: true\n---\n", "Broken.md")
+        self.assertEqual((bad.parsed, bad.state, bad.title), (False, "ready", "Broken"))        # the raw line decides
+        post = lambda text, on: self.blog_mod.classify("_posts/2026/2026-01-02-a-post.md", text, on)
+        self.assertEqual([post("---\npublished: false\n---\n", False).state, post("---\npublished: false\n---\n", True).state,
+                          post("---\ntitle: A\n---\n", False).state, post("---\npublished: true\n---\n", True).state],
+                         ["held", "unpublishing", "live", "live"])
+        self.assertIsNone(self.blog_mod.classify("_posts/2026/notes.md", "", False))            # not a dated post
+        self.assertIsNone(self.blog_mod.classify("_drafts/old.html", "", False))
+
+    def test_findings_are_the_scan_and_dead_links_and_live_posts_get_links_only(self):
+        import garden as g
+        p = self.blog_mod.classify("_drafts/a.md", "---\ntitle: A\n---\nAt 192.168.0.1, see https://gone.example/x\n", False)
+        recs = [{"url": "https://gone.example/x", "status": "dead", "http": 404}, {"url": "https://ok.example", "status": "live"}]
+        links = mock.Mock(for_note=lambda rel: recs)
+        self.assertEqual(self.blog_mod.findings(p, None, links), [
+            (4, "error", "address", "a LAN or tailnet address", ""),
+            (4, "warn", "dead-link", "a dead link (HTTP 404)", "https://gone.example/x")])
+        live = self.blog_mod.classify("_posts/2026/2026-01-02-a.md", p.text, False)
+        self.assertEqual([f[2] for f in self.blog_mod.findings(live, g.deny_re(["lantern"]), links)], ["dead-link"])
+
+    def test_fetches_only_when_a_head_moves_and_never_writes(self):
+        b = self.repo("verbs.git")
+        calls = []
+        real = b.git
+
+        def spy(*args, **kw):
+            calls.append(args[0])
+            return real(*args, **kw)
+        b.git = spy
+        before = git(self.work, "for-each-ref", "--format=%(refname) %(objectname)")
+        self.assertTrue(b.sync(), b.error)
+        self.assertIn("fetch", calls)
+        b.posts()
+        calls.clear()
+        self.assertTrue(b.sync())
+        self.assertNotIn("fetch", calls)                                   # nothing moved: ls-remote only
+        self.assertLessEqual(set(calls), set(self.blog_mod.READ_ONLY_GIT))
+        self.assertEqual(git(self.work, "for-each-ref", "--format=%(refname) %(objectname)"), before)
+        bare = os.path.join(self.dir, "verbs.git")
+        self.assertEqual(git(bare, "rev-parse", "--is-bare-repository").strip(), "true")    # no working tree to commit
+        self.assertEqual(git(bare, "config", "remote.origin.pushurl").strip(), self.blog_mod.NO_PUSH)
+        for verb in ("push", "commit", "add", "merge", "rebase", "checkout", "reset", "update-ref", "gc", ""):
+            with self.assertRaises(self.blog_mod.BlogError, msg=verb):
+                real(verb, "origin") if verb else real()
+
+    def test_no_write_path_exists_for_the_blog_clone(self):
+        """The source itself: one subprocess call, inside BlogRepo.git; no writer, no GitSync; and niwa.py hands the
+        blog to nothing that writes."""
+        with open(self.blog_mod.__file__, encoding="utf-8") as f:
+            src = f.read()
+        self.assertEqual(src.count("subprocess.run("), 1)
+        self.assertEqual(src.count("subprocess."), src.count("subprocess.run(") + 1)      # + SubprocessError
+        for word in ("GitSync", "import writer", "from writer", "Writer(", "os.remove", "open(", ".write("):
+            self.assertNotIn(word, src, word)
+        self.assertEqual(set(self.blog_mod.READ_ONLY_GIT), {"init", "config", "ls-remote", "fetch", "rev-parse", "ls-tree",
+                                                            "cat-file"})
+        with open(niwa.__file__, encoding="utf-8") as f:
+            app = f.read()
+        self.assertNotIn("blog", app[app.index("sync = GitSync("):app.index("writer = Writer(")])
+
+    def test_its_own_key_and_no_credentials(self):
+        b = self.repo("keyed.git", key="/keys/blog key")
+        with mock.patch.dict(os.environ, GIT_SSH_COMMAND="ssh -i /keys/vault"):
+            self.assertNotIn("GIT_SSH_COMMAND", b.env())                   # git would let it win over core.sshCommand
+            self.assertEqual(self.repo().env()["GIT_SSH_COMMAND"], "ssh -i /keys/vault")       # no key: as before
+            b.sync()
+        self.assertEqual(git(os.path.join(self.dir, "keyed.git"), "config", "core.sshCommand").strip(),
+                         "ssh -i '/keys/blog key' -o IdentitiesOnly=yes -o BatchMode=yes")
+        for url in ("https://user:s3cr3tvalue@github.example/o/blog.git", "https://x:s3cr3tvalue@h/r"):
+            with self.assertRaises(SystemExit) as cm:
+                self.blog_mod.BlogRepo(url, os.path.join(self.dir, "no.git"))
+            self.assertNotIn("s3cr3tvalue", str(cm.exception))
+        self.blog_mod.BlogRepo("ssh://git@github.example/o/blog.git", os.path.join(self.dir, "ok.git"))
+        self.blog_mod.BlogRepo("git@github.example:o/blog.git", os.path.join(self.dir, "ok.git"))
+
+    def test_a_blog_that_cannot_be_fetched_says_so(self):
+        b = self.blog_mod.BlogRepo("file://" + os.path.join(self.dir, "nowhere.git"), os.path.join(self.dir, "bad.git"))
+        with mock.patch.object(sys, "stdout", io.StringIO()):
+            self.assertFalse(b.sync())
+        self.assertTrue(b.error)
+        self.assertEqual((b.posts(), b.status()), ([], {"on": True, "ok": False}))
+
+    def test_no_publish_branch_yet(self):
+        root = os.path.join(self.dir, "fresh")
+        os.makedirs(os.path.join(root, "_posts"))
+        with open(os.path.join(root, "_posts", "2026-01-02-hello.md"), "w") as f:
+            f.write("---\ntitle: Hello\npublished: false\n---\n")
+        git(root, "init", "-q", "-b", "main")
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "x")
+        b = self.blog_mod.BlogRepo("file://" + root, os.path.join(self.dir, "fresh.git"))
+        self.assertTrue(b.sync(), b.error)
+        self.assertEqual([p.state for p in b.posts()], ["held"])
+
+    def test_preview_prefix(self):
+        pp = self.blog_mod.preview_prefix
+        self.assertEqual((pp(""), pp("https://preview.example/"), pp("http://192.0.2.5:4000/drafts")),
+                         ("", "https://preview.example", "http://192.0.2.5:4000/drafts"))
+        for bad in ("preview.example", "ftp://p.example", "https://p.example/?a=1", "https://u:p@p.example"):
+            with self.assertRaises(SystemExit, msg=bad):
+                pp(bad)
+
+    def test_unset_it_is_off(self):
+        self.assertIsNone(niwa.blog)
+        self.assertEqual(niwa.status()["blog"], "off")
+        self.assertEqual(req("/blog")[0], 404)
+
+    def test_the_settings_at_start(self):
+        d = tempfile.mkdtemp(prefix="niwa-blog-", dir=TMP)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("NIWA_BLOG", "MACHIYA_"))}
+        env.update(NIWA_DB=os.path.join(d, "niwa.sqlite3"))
+        code = "import niwa; b = niwa.blog; print(b and b.path, b and b.key_file, niwa.BLOG_PREVIEW, niwa.status()['blog'])"
+        run = lambda **extra: subprocess.run([sys.executable, "-c", code], cwd=os.path.join(HERE, "..", "app"),
+                                             env=dict(env, **extra), capture_output=True, text=True, timeout=60)
+        r = run(NIWA_BLOG_REPO_URL=self.url, NIWA_BLOG_SSH_KEY_FILE="/keys/blog", NIWA_BLOG_PREVIEW_URL="https://p.example/")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-1], "%s /keys/blog https://p.example {'on': True, 'ok': True}"
+                         % os.path.join(d, "blog.git"))                    # beside NIWA_DB, like the link records
+        r = run(NIWA_BLOG_REPO_URL=self.url, NIWA_BLOG_REPO_DIR=os.path.join(d, "elsewhere.git"))
+        self.assertTrue(r.stdout.splitlines()[-1].startswith(os.path.join(d, "elsewhere.git") + " "), r.stderr)
+        r = run(NIWA_BLOG_REPO_URL="https://me:s3cr3tvalue@github.example/o/b.git")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("NIWA_BLOG_REPO_URL must not carry a password or token", r.stderr)
+        self.assertNotIn("s3cr3tvalue", r.stderr + r.stdout)
+        r = run(NIWA_BLOG_PREVIEW_URL="preview.example")
+        self.assertIn("NIWA_BLOG_PREVIEW_URL must be an http(s) address", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)

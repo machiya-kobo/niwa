@@ -34,6 +34,7 @@ if __name__ == "__main__" and sys.argv[1:2] == ["check"]:
 from vaultkit import envfile
 ENV_FILE = envfile.load_for("niwa")
 
+import blog as blog_mod  # noqa: E402
 import feed  # noqa: E402
 import gmodern  # noqa: E402
 import links as linkrot  # noqa: E402
@@ -450,6 +451,31 @@ cold = linkrot.ColdArchive(os.environ["NIWA_COLD_MAP"]) if os.environ.get("NIWA_
 links = linkrot.Links(state, garden, backends, enabled=ARCHIVE == "wayback", cold=cold,
                       nogon=linkrot.NogonBackend(nogon) if nogon else None, nogon_save=NOGON_SAVE)
 garden.links = links
+
+# The blog (NIWA_BLOG_REPO_URL, optional): a second source, read and never written (blog.py). Its own bare clone, its own
+# deploy key, its own link records (blog.sqlite3, beside NIWA_DB), and no archive backend.
+BLOG_URL = os.environ.get("NIWA_BLOG_REPO_URL", "").strip()
+BLOG_DIR = os.environ.get("NIWA_BLOG_REPO_DIR", "").strip() or os.path.join(DATA_DIR, "blog.git")
+BLOG_KEY = os.environ.get("NIWA_BLOG_SSH_KEY_FILE", "").strip()
+BLOG_PREVIEW = blog_mod.preview_prefix(os.environ.get("NIWA_BLOG_PREVIEW_URL"))
+if BLOG_URL:
+    blog = blog_mod.BlogRepo(BLOG_URL, BLOG_DIR, BLOG_KEY)
+    blog_links = linkrot.Links(State(os.path.join(DATA_DIR, "blog.sqlite3"), BLOG_DIR), blog_mod.LinkSource(blog), [],
+                               enabled=False)
+else:
+    blog, blog_links = None, None
+
+
+def blog_link_worker(first_delay=120, every=3600):
+    """The blog's link check, on the garden's schedule (each link weekly, a batch an hour): checked, never archived."""
+    time.sleep(first_delay)
+    while True:
+        try:
+            added, checked, _ = blog_links.run_once()
+            print("niwa: blog links: +%d new, %d checked" % (added, checked), flush=True)
+        except Exception as exc:
+            print("niwa: blog links: run failed: %s" % exc, flush=True)
+        time.sleep(every)
 
 
 def on_pull(head):
@@ -1202,7 +1228,8 @@ def status(owner=False):
     return {"version": VERSION, "vaultkit": vk_verify.version().split(" - ")[0], "head": sync.head(),
             "notes": len(garden.notes), "published": len(garden.published()), "sync": sync_status,
             "konbini": konbini, "nogon": nogon_status, "links": links.last_run, "ready": bool(garden.revision),
-            "error": redact(sync.error) or None, "auth": AUTH}
+            "error": redact(sync.error) or None, "auth": AUTH,
+            "blog": blog.status(owner) if blog is not None else "off"}
 
 
 class CappedHTTPServer(Capped, ThreadingHTTPServer):
@@ -1246,6 +1273,13 @@ def main():
               "footer has no Gemini or Gopher links. Set NIWA_HOST to the name people use to reach this machine.", flush=True)
     threading.Thread(target=sync.worker, daemon=True).start()
     threading.Thread(target=links.worker, daemon=True).start()
+    if blog is not None:
+        print("niwa: blog %s, read only, cloned into %s%s; previews %s" % (
+            redact(BLOG_URL), BLOG_DIR, " with its own key" if BLOG_KEY else "", BLOG_PREVIEW or "off"), flush=True)
+        threading.Thread(target=blog.worker, args=(POLL,), daemon=True).start()
+        threading.Thread(target=blog_link_worker, daemon=True).start()
+    elif BLOG_KEY or BLOG_PREVIEW:
+        print("niwa: NIWA_BLOG_SSH_KEY_FILE and NIWA_BLOG_PREVIEW_URL are used only with NIWA_BLOG_REPO_URL", flush=True)
     if PUBLIC_PORT:
         print("niwa: public garden on %s:%d as %s (published notes only; %s)" % (
             PUBLIC_BIND, PUBLIC_PORT, GARDEN_URL, "noindex" if NOINDEX else "indexable"), flush=True)
