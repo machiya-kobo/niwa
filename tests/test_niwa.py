@@ -3872,6 +3872,13 @@ class BlogSourceTest(unittest.TestCase):
         live = self.blog_mod.classify("_posts/2026/2026-01-02-a.md", p.text, False)
         self.assertEqual([f[2] for f in self.blog_mod.findings(live, g.deny_re(["lantern"]), links)], ["dead-link"])
 
+    def test_a_tailnet_name_is_an_error_on_the_blog_as_niwa_check_says(self):
+        import check
+        text = "---\ntitle: A\n---\nSee lantern.tail1234.ts.net for it.\n"
+        p = self.blog_mod.classify("_drafts/a.md", text, False)
+        self.assertEqual(self.blog_mod.findings(p), [(4, "error", "tailnet-name", "a tailnet name", "")])
+        self.assertEqual([f["severity"] for f in check.scan(text, None)], ["error"])           # the same as niwa check
+
     def test_fetches_only_when_a_head_moves_and_never_writes(self):
         b = self.repo("verbs.git")
         calls = []

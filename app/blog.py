@@ -397,9 +397,13 @@ def link_findings(post, records):
 
 def findings(post, deny=None, links=None):
     """What the Blog tab shows for a post: the scan (not for live posts) and its dead links, as
-    [(line, severity, rule, message, url)], url "" for a scan finding."""
+    [(line, severity, rule, message, url)], url "" for a scan finding. Severities are the blog's, as `niwa check` gives
+    them: a tailnet name is an error, since a blog post is public."""
+    import check
     import garden
-    out = [] if post.state == "live" else [f + ("",) for f in garden.scan_lines(post.text, deny)]
+    out = [] if post.state == "live" else [
+        (line, "error" if rule in check.PUBLIC_ERRORS else sev, rule, message, "")
+        for line, sev, rule, message in garden.scan_lines(post.text, deny)]
     if not post.parsed and post.state != "live":
         out.insert(0, (1, "error", "front-matter", "front matter that doesn't parse", ""))
     if links is not None:
