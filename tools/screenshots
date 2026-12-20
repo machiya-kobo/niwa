@@ -14,13 +14,18 @@ as visitors see it, at both sizes. PNGs are written as <out_dir>/niwa-<what>-<li
 to a small palette when they are over 200 KB. Nothing but the sample vault is ever shown. Niwa's gemini and gopher listeners need ports 1965 and 7070
 free (the web pages work without them).
 
-With --blog it also makes tools/demo-blog's invented example blog (both branches) and sets NIWA_BLOG_REPO_URL and
-NIWA_BLOG_PREVIEW_URL, then takes the desk and the Blog tab at both sizes in light and dark (niwa-blog-*.png).
+With --blog it also makes tools/demo-blog's invented example blog (both branches), adds four more held posts and a
+draft the scan stops, serves a publish.json with one held post in each publish-card state on 127.0.0.1, and sets
+NIWA_BLOG_REPO_URL, NIWA_BLOG_PREVIEW_URL, NIWA_BLOG_PUBLISH_STATE_URL and NIWA_BLOG_WRITE_KEY_FILE (a dummy key: the
+remote is a file:// one). Then it takes the desk, the Blog tab (the whole page), a draft's Publish confirmation and the
+refusal for the draft with an error, at both sizes in light and dark (niwa-blog-*.png). Nothing is published.
 
 Needs Playwright for Python with its Chromium (`pip install playwright pillow && playwright install chromium`, in any
 virtual environment) and the packages Niwa itself needs (markdown, pyyaml); run it with that environment's python3.
 Standard library, Playwright and Pillow only.
 """
+import http.server
+import json
 import os
 import shutil
 import signal
@@ -28,6 +33,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 
@@ -49,12 +55,38 @@ SHOTS = [                      # (what, path, viewport, themes)
     ("desk-phone", "/", PHONE, ("light",)),
     ("note-phone", "/n/Notes/Chochin%20folding", PHONE, ("light",)),
 ]
-BLOG_SHOTS = [
+CONFIRM = 'form[action="/blog/publish"]:has(input[value="_drafts/Night market.md"]) button'
+REFUSE = 'form[action="/blog/publish"]:has(input[value="_drafts/Kiln notes.md"]) button'
+BLOG_SHOTS = [      # (what, path, viewport, themes[, a button to press first, the whole page])
     ("desk", "/", DESKTOP, ("light", "dark")),
-    ("blog", "/blog", DESKTOP, ("light", "dark")),
+    ("blog", "/blog", DESKTOP, ("light", "dark"), None, True),
+    ("blog-confirm", "/blog", DESKTOP, ("light", "dark"), CONFIRM),
+    ("blog-refused", "/blog", DESKTOP, ("light", "dark"), REFUSE),
     ("desk-phone", "/", PHONE, ("light", "dark")),
-    ("blog-phone", "/blog", PHONE, ("light", "dark")),
+    ("blog-phone", "/blog", PHONE, ("light", "dark"), None, True),
+    ("blog-confirm-phone", "/blog", PHONE, ("light", "dark"), CONFIRM),
+    ("blog-refused-phone", "/blog", PHONE, ("light", "dark"), REFUSE),
 ]
+# --blog: more held posts, so each publish-card state shows once, and a draft the scan stops (a LAN address)
+MORE_POSTS = {
+    "_posts/2026/2026-12-17-lantern-wicks.md": "Lantern wicks", "_posts/2026/2026-12-16-paper-colours.md": "Paper colours",
+    "_posts/2026/2026-12-15-a-lantern-for-the-porch.md": "A lantern for the porch",
+    "_posts/2026/2026-12-14-rice-paper-sizes.md": "Rice paper sizes",
+}
+KILN = ("_drafts/Kiln notes.md", "---\ntitle: \"Kiln notes\"\ncategory: crafts\n---\n\n"
+        "The kiln's controller answers at 192.168.1.20.\n")
+CARDS = {"posts": {
+    "_posts/2026/2026-12-18-washi-glue.md": {"state": "pending", "asked": "2026-12-18T20:00:00Z", "answered": None},
+    "_posts/2026/2026-12-17-lantern-wicks.md": {"state": "approved", "asked": "2026-12-17T18:00:00Z",
+                                                "answered": "2026-12-18T09:15:00Z"},
+    "_posts/2026/2026-12-16-paper-colours.md": {"state": "declined", "asked": "2026-12-16T18:00:00Z",
+                                                "answered": "2026-12-16T21:40:00Z"},
+    "_posts/2026/2026-12-15-a-lantern-for-the-porch.md": {"state": "expired", "asked": "2026-12-12T18:00:00Z",
+                                                          "answered": "2026-12-15T18:00:00Z"},
+    "_posts/2026/2026-12-14-rice-paper-sizes.md": {"state": "published", "asked": "2026-12-13T18:00:00Z",
+                                                   "answered": "2026-12-14T08:00:00Z"},
+    "_posts/2026/2026-09-30-the-first-lantern.md": {"state": "pending", "asked": "2026-12-19T07:30:00Z", "answered": None},
+}}
 # from the public garden, without the owner's Visitor View banner; a run of its own, so the desk shows the garden off
 PUBLIC_SHOTS = [
     ("garden", "/", DESKTOP, ("light", "dark")),
@@ -93,10 +125,46 @@ def start(work, env, port):
 
 def wait_for_blog(port):
     for _ in range(60):
-        if b'"main": "' in urllib.request.urlopen("http://127.0.0.1:%d/api/status" % port, timeout=2).read():
+        status = urllib.request.urlopen("http://127.0.0.1:%d/api/status" % port, timeout=2).read()
+        if b'"main": "' in status and b'"publish_state": "6 posts"' in status:
             return
         time.sleep(0.5)
-    sys.exit("screenshots: Niwa did not fetch the example blog")
+    sys.exit("screenshots: Niwa did not fetch the example blog or its publish.json")
+
+
+def blog_extras(blog):
+    """The --blog additions to tools/demo-blog's repository, committed and pushed to its bare clone."""
+    files = {path: "---\nlayout: post\ntitle: \"%s\"\ncategory: crafts\ntags: lanterns\npublished: false\n---\n\n"
+                   "A note on %s.\n" % (title, title.lower()) for path, title in MORE_POSTS.items()}
+    files[KILN[0]] = KILN[1]
+    for rel, text in files.items():
+        os.makedirs(os.path.dirname(os.path.join(blog, rel)), exist_ok=True)
+        with open(os.path.join(blog, rel), "w", encoding="utf-8") as f:
+            f.write(text)
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="Machiya Demo",
+               GIT_AUTHOR_EMAIL="demo@example.invalid", GIT_COMMITTER_NAME="Machiya Demo",
+               GIT_COMMITTER_EMAIL="demo@example.invalid")
+    for args in (["add", "-A"], ["commit", "-q", "-m", "more held posts, a kiln draft"], ["push", "-q", blog + ".git", "main"]):
+        subprocess.run(["git", *args], cwd=blog, env=env, check=True, capture_output=True)
+
+
+def serve_cards():
+    """publish.json on 127.0.0.1, as the blog's host would serve it: its address."""
+    body = json.dumps(CARDS).encode()
+
+    class Cards(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            ok = self.path == "/_preview/publish.json"
+            self.send_response(200 if ok else 404)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body if ok else b"{}")
+
+        def log_message(self, *args):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Cards)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return "http://127.0.0.1:%d/_preview/publish.json" % server.server_address[1]
 
 
 def stop(server):
@@ -108,7 +176,8 @@ def stop(server):
 
 
 def shoot(browser, base, shots):
-    for what, path, viewport, themes in shots:
+    for what, path, viewport, themes, *more in shots:
+        press, whole = (more + [None, False])[:2]
         for theme in themes:
             cookie, scheme = THEMES[theme]
             kw = dict(viewport=viewport, device_scale_factor=1, color_scheme=scheme, service_workers="block")
@@ -120,11 +189,14 @@ def shoot(browser, base, shots):
             ctx.route("**/api/prefs", lambda route: route.abort())
             page = ctx.new_page()
             page.goto(base + path, wait_until="load")
+            if press:
+                with page.expect_navigation(wait_until="load"):
+                    page.click(press)
             page.wait_for_timeout(700)
             stem = what.replace("-phone", "")
             fname = "niwa-%s%s-%s.png" % (stem, "-phone" if what.endswith("-phone") else "", theme)
             target = os.path.join(OUT, fname)
-            page.screenshot(path=target)
+            page.screenshot(path=target, full_page=bool(whole))
             ctx.close()
             squeeze(target)
             print("%-30s %6.0f KB" % (fname, os.path.getsize(target) / 1024))
@@ -148,8 +220,13 @@ def main():
         if BLOG:
             subprocess.run([sys.executable, os.path.join(ROOT, "tools", "demo-blog"), os.path.join(work, "blog"), "--bare"],
                            check=True, capture_output=True)
+            blog_extras(os.path.join(work, "blog"))
+            key = os.path.join(work, "blog-write-key")
+            with open(key, "w") as f:
+                f.write("a dummy key: a file:// remote never uses ssh\n")
             env.update(NIWA_BLOG_REPO_URL="file://%s.git" % os.path.join(work, "blog"),
-                       NIWA_BLOG_PREVIEW_URL="https://preview.example.com")
+                       NIWA_BLOG_PREVIEW_URL="https://preview.example.com", NIWA_BLOG_PUBLISH_STATE_URL=serve_cards(),
+                       NIWA_BLOG_WRITE_KEY_FILE=key)
         with sync_playwright() as p:
             browser = p.chromium.launch()
             server = start(work, env, port)
