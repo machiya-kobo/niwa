@@ -6,6 +6,7 @@ field is a minor bump, and a fix or wording change is a patch. Settings are list
 ## 0.22.1
 
 - A mistyped `NIWA_BLOG_PREVIEW_URL` no longer stops Niwa from starting: previews are off and the Blog tab says why. Niwa reads the setting only with `NIWA_BLOG_REPO_URL` set, and its start line names the reason, never the value. A password or token in `NIWA_BLOG_REPO_URL` still refuses to start.
+- The blog clone's ssh checks host keys against the vault's known-hosts file: it takes `UserKnownHostsFile` and `StrictHostKeyChecking` from `GIT_SSH_COMMAND`, or the new `NIWA_BLOG_SSH_KNOWN_HOSTS` setting, and never turns the check off. A host whose known-hosts file was named only there failed every blog fetch with "Host key verification failed". The Blog tab and `/api/status` now show the line of ssh's output that says what went wrong, not git's last line.
 
 ## 0.22.0
 

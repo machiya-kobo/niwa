@@ -16,6 +16,8 @@ Set `NIWA_BLOG_REPO_URL` (and a deploy key, `NIWA_BLOG_SSH_KEY_FILE`; [settings]
 
 Each row has the title, date, category and tags, a Preview button when `NIWA_BLOG_PREVIEW_URL` is set (that address plus `/blog/YYYY/<slug>/`; a draft's slug is its `slug:`, else the one prepare would make from its title), and what the check found: the scan below and dead links. Live posts show dead links only. Niwa checks the links once a week, as it does the garden's, and never sends them to archive.org.
 
+With its own key, the blog clone checks the host's key the way the vault clone does: against `UserKnownHostsFile` (and `StrictHostKeyChecking`) from `GIT_SSH_COMMAND`, or against the file in `NIWA_BLOG_SSH_KNOWN_HOSTS`. Niwa never turns host key checking off. When a fetch fails, the Blog tab and `/api/status` show the line of ssh's or git's output that says why, such as `Host key verification failed.` or `Permission denied (publickey).`
+
 Niwa only reads the blog. It never commits, pushes or edits a post. Templates (`_templates/`), sync-conflict copies (`… (phone conflict …).md`) and pages are left out. The public garden, Gemini and Gopher never show anything from the blog.
 
 ## Check a post: `niwa check`

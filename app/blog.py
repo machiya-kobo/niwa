@@ -43,6 +43,48 @@ class BlogError(Exception):
     pass
 
 
+# ssh's lines that say what went wrong, most telling first: git's last line ("...and the repository exists.") reads like
+# a key problem whatever the cause.
+TELLING = ("Host key verification failed", "Permission denied", "Could not resolve", "Connection refused", "not found")
+
+
+def telling_line(stderr, fallback):
+    """The line of git's stderr that says what went wrong: the first that matches TELLING (in its order), else the
+    first non-empty one that isn't ssh's note about a newly added host key; at most 200 characters."""
+    lines = [line.strip() for line in (stderr or "").splitlines() if line.strip()]
+    for needle in TELLING:
+        for line in lines:
+            if needle.lower() in line.lower():
+                return line[:200]
+    lines = [line for line in lines if not line.startswith("Warning: Permanently added")] or lines
+    return (lines[0] if lines else fallback)[:200]
+
+
+def host_key_options(command):
+    """UserKnownHostsFile and StrictHostKeyChecking from an ssh command line (GIT_SSH_COMMAND), as ["-o", "K=V", ...]:
+    nothing else of it, and never StrictHostKeyChecking=no or off, so the blog clone checks host keys the way the vault
+    clone does. [] when it has neither or doesn't parse."""
+    try:
+        words = shlex.split(command or "")
+    except ValueError:
+        return []
+    found = {}
+    for i, word in enumerate(words):
+        if word == "-o" and i + 1 < len(words):
+            opt = words[i + 1]
+        elif word.startswith("-o") and len(word) > 2:
+            opt = word[2:]
+        else:
+            continue
+        key, _, value = opt.replace("=", " ", 1).partition(" ")
+        key, value = key.strip().lower(), value.strip()
+        if key == "userknownhostsfile" and value:
+            found.setdefault("UserKnownHostsFile", value)
+        elif key == "stricthostkeychecking" and value.lower() in ("yes", "accept-new", "ask"):
+            found.setdefault("StrictHostKeyChecking", value.lower())
+    return [w for k in ("UserKnownHostsFile", "StrictHostKeyChecking") if k in found for w in ("-o", "%s=%s" % (k, found[k]))]
+
+
 def credentials_in(url):
     """True when a clone URL carries a password or token (scheme://user:secret@host): Niwa refuses those, so no secret
     reaches an argv, a log line or the clone's config."""
@@ -167,11 +209,12 @@ def classify(path, text, on_publish, today=None):
 class BlogRepo:
     """The blog's bare clone: fetched, read, never written."""
 
-    def __init__(self, url, path, key_file=""):
+    def __init__(self, url, path, key_file="", known_hosts=""):
         if credentials_in(url):
             raise SystemExit("niwa: NIWA_BLOG_REPO_URL must not carry a password or token; use an ssh URL with "
                              "NIWA_BLOG_SSH_KEY_FILE")
         self.url, self.path, self.key_file = url, path, (key_file or "").strip()
+        self.known_hosts = (known_hosts or "").strip()      # NIWA_BLOG_SSH_KNOWN_HOSTS
         self.heads = {MAIN: "", PUBLISH: ""}     # what the last fetch found
         self.last_fetch = 0.0
         self.error = ""
@@ -193,12 +236,17 @@ class BlogRepo:
         argv = ["git", "init", "--bare", "-q", self.path] if args[0] == "init" else ["git", "-C", self.path, *args]
         r = subprocess.run(argv, capture_output=True, input=input, env=self.env(), timeout=600)
         if check and r.returncode:
-            err = (r.stderr or b"").decode("utf-8", "replace").strip().splitlines()
-            raise BlogError((err[-1] if err else "git %s failed" % args[0])[:200])
+            raise BlogError(telling_line((r.stderr or b"").decode("utf-8", "replace"), "git %s failed" % args[0]))
         return r.stdout
 
     def ssh_command(self):
-        return "ssh -i %s -o IdentitiesOnly=yes -o BatchMode=yes" % shlex.quote(self.key_file)
+        """The clone's core.sshCommand: its own key, and the host keys from NIWA_BLOG_SSH_KNOWN_HOSTS, else from the
+        vault's GIT_SSH_COMMAND (env() drops that, and a host whose known-hosts file is named only there would fail
+        "Host key verification failed"), else ssh's defaults."""
+        hosts = ["-o", "UserKnownHostsFile=" + self.known_hosts] if self.known_hosts else \
+            host_key_options(os.environ.get("GIT_SSH_COMMAND"))
+        return " ".join(["ssh -i", shlex.quote(self.key_file), "-o IdentitiesOnly=yes -o BatchMode=yes"]
+                        + [shlex.quote(w) for w in hosts])
 
     def prepare(self):
         """The bare clone and its remote: made once, its settings put back every time (so an edit can't turn it into a

@@ -3911,6 +3911,57 @@ class BlogSourceTest(unittest.TestCase):
         self.blog_mod.BlogRepo("ssh://git@github.example/o/blog.git", os.path.join(self.dir, "ok.git"))
         self.blog_mod.BlogRepo("git@github.example:o/blog.git", os.path.join(self.dir, "ok.git"))
 
+    def test_the_clone_checks_host_keys_like_the_vault(self):
+        bm, key = self.blog_mod, "ssh -i '/keys/blog key' -o IdentitiesOnly=yes -o BatchMode=yes"
+        vault = ("ssh -i /keys/vault -o IdentitiesOnly=yes -o 'UserKnownHostsFile=/data/known hosts' -oStrictHostKeyChecking"
+                 "=accept-new -o ProxyCommand=nc -o LogLevel=ERROR")
+        cases = [
+            ("/etc/niwa/blog_known_hosts", vault, key + " -o UserKnownHostsFile=/etc/niwa/blog_known_hosts"),   # the setting
+            ("/keys/my hosts", "", key + " -o 'UserKnownHostsFile=/keys/my hosts'"),                          # quoted
+            ("", vault, key + " -o 'UserKnownHostsFile=/data/known hosts' -o StrictHostKeyChecking=accept-new"),  # those two only
+            ("", "ssh -o UserKnownHostsFile=/data/kh -o StrictHostKeyChecking=no", key + " -o UserKnownHostsFile=/data/kh"),
+            ("", "ssh -o 'StrictHostKeyChecking off' -o 'UserKnownHostsFile /data/kh'", key + " -o UserKnownHostsFile=/data/kh"),
+            ("", "ssh -i /keys/vault", key),                                                      # neither: ssh's defaults
+            ("", "ssh -o 'UserKnownHostsFile=/unbalanced", key),                                   # doesn't parse: defaults
+            ("", None, key)]
+        for hosts, vault_cmd, want in cases:
+            env = {k: v for k, v in os.environ.items() if k != "GIT_SSH_COMMAND"}
+            if vault_cmd is not None:
+                env["GIT_SSH_COMMAND"] = vault_cmd
+            with mock.patch.dict(os.environ, env, clear=True):
+                got = bm.BlogRepo(self.url, os.path.join(self.dir, "hosts.git"), "/keys/blog key", hosts).ssh_command()
+            self.assertEqual(got, want, (hosts, vault_cmd))
+            self.assertNotIn("StrictHostKeyChecking=no", got)
+            self.assertNotIn("ProxyCommand", got)
+        b = bm.BlogRepo(self.url, os.path.join(self.dir, "hosts.git"), "/keys/blog key", "/etc/niwa/blog_known_hosts")
+        with mock.patch.dict(os.environ, GIT_SSH_COMMAND=vault):
+            b.sync()
+        self.assertEqual(git(os.path.join(self.dir, "hosts.git"), "config", "core.sshCommand").strip(),
+                         key + " -o UserKnownHostsFile=/etc/niwa/blog_known_hosts")
+
+    def test_the_status_keeps_the_line_that_says_what_went_wrong(self):
+        tl = self.blog_mod.telling_line
+        tail = "fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n"
+        self.assertEqual(tl("Host key verification failed.\r\n" + tail, "x"), "Host key verification failed.")
+        self.assertEqual(tl("git@github.example: Permission denied (publickey).\n" + tail, "x"),
+                         "git@github.example: Permission denied (publickey).")
+        self.assertEqual(tl("ssh: Could not resolve hostname blog.example: Name or service not known\n" + tail, "x"),
+                         "ssh: Could not resolve hostname blog.example: Name or service not known")
+        self.assertEqual(tl("ssh: connect to host blog.example port 22: Connection refused\n" + tail, "x"),
+                         "ssh: connect to host blog.example port 22: Connection refused")
+        self.assertEqual(tl("Warning: Permanently added 'blog.example' (ED25519) to the list of known hosts.\n"
+                            "ERROR: Repository not found.\n" + tail, "x"), "ERROR: Repository not found.")
+        self.assertEqual(tl("Warning: Permanently added 'blog.example' (ED25519) to the list of known hosts.\n"
+                            "fatal: protocol error: bad line length\n", "x"), "fatal: protocol error: bad line length")
+        self.assertEqual(tl("\n  \nfatal: something odd\nand more\n", "x"), "fatal: something odd")   # else the first line
+        self.assertEqual((tl("", "git fetch failed"), tl(None, "git fetch failed")), ("git fetch failed",) * 2)
+        self.assertEqual(tl("Permission denied " + "x" * 300, ""), ("Permission denied " + "x" * 300)[:200])
+        b = self.blog_mod.BlogRepo("file://" + os.path.join(self.dir, "nowhere.git"), os.path.join(self.dir, "bad2.git"))
+        with mock.patch.object(sys, "stdout", io.StringIO()):
+            self.assertFalse(b.sync())
+        self.assertNotIn("repository exists", b.error)
+        self.assertRegex(b.error, r"(?i)does not appear to be a git repository|not found|no such")
+
     def test_a_blog_that_cannot_be_fetched_says_so(self):
         b = self.blog_mod.BlogRepo("file://" + os.path.join(self.dir, "nowhere.git"), os.path.join(self.dir, "bad.git"))
         with mock.patch.object(sys, "stdout", io.StringIO()):
@@ -3978,7 +4029,8 @@ class BlogSourceTest(unittest.TestCase):
         r = run(NIWA_BLOG_PREVIEW_URL=bad)                                    # the blog off: not even read
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[-2:], [
-            "'' ''", "niwa: NIWA_BLOG_SSH_KEY_FILE and NIWA_BLOG_PREVIEW_URL are used only with NIWA_BLOG_REPO_URL"])
+            "'' ''", "niwa: NIWA_BLOG_SSH_KEY_FILE, NIWA_BLOG_SSH_KNOWN_HOSTS and NIWA_BLOG_PREVIEW_URL are used only with "
+                     "NIWA_BLOG_REPO_URL"])
         r = run(NIWA_BLOG_REPO_URL=self.url, NIWA_BLOG_PREVIEW_URL=bad)       # the blog on: previews off, and why
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[-2], "'' 'it must not carry a user name or password'")

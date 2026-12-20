@@ -457,6 +457,7 @@ garden.links = links
 BLOG_URL = os.environ.get("NIWA_BLOG_REPO_URL", "").strip()
 BLOG_DIR = os.environ.get("NIWA_BLOG_REPO_DIR", "").strip() or os.path.join(DATA_DIR, "blog.git")
 BLOG_KEY = os.environ.get("NIWA_BLOG_SSH_KEY_FILE", "").strip()
+BLOG_KNOWN_HOSTS = os.environ.get("NIWA_BLOG_SSH_KNOWN_HOSTS", "").strip()
 # NIWA_BLOG_PREVIEW_URL is read only with the blog on, and a bad one turns previews off (BLOG_PREVIEW_ERROR, shown at
 # start and on the Blog tab) instead of stopping Niwa: it only adds Preview links to the owner's Blog tab, so a typo
 # there must never take the garden down. NIWA_BLOG_REPO_URL stays strict (BlogRepo refuses a URL with a password or
@@ -465,7 +466,7 @@ BLOG_KEY = os.environ.get("NIWA_BLOG_SSH_KEY_FILE", "").strip()
 BLOG_PREVIEW_SET = bool(os.environ.get("NIWA_BLOG_PREVIEW_URL", "").strip())
 BLOG_PREVIEW, BLOG_PREVIEW_ERROR = "", ""
 if BLOG_URL:
-    blog = blog_mod.BlogRepo(BLOG_URL, BLOG_DIR, BLOG_KEY)
+    blog = blog_mod.BlogRepo(BLOG_URL, BLOG_DIR, BLOG_KEY, BLOG_KNOWN_HOSTS)
     try:
         BLOG_PREVIEW = blog_mod.preview_prefix(os.environ.get("NIWA_BLOG_PREVIEW_URL"))
     except blog_mod.BlogError as exc:
@@ -483,10 +484,12 @@ def blog_start_line():
     if blog is not None:
         previews = BLOG_PREVIEW or ("off: NIWA_BLOG_PREVIEW_URL ignored, %s" % BLOG_PREVIEW_ERROR if BLOG_PREVIEW_ERROR
                                     else "off")
-        return "niwa: blog %s, read only, cloned into %s%s; previews %s" % (
-            redact(BLOG_URL), BLOG_DIR, " with its own key" if BLOG_KEY else "", previews)
-    if BLOG_KEY or BLOG_PREVIEW_SET:
-        return "niwa: NIWA_BLOG_SSH_KEY_FILE and NIWA_BLOG_PREVIEW_URL are used only with NIWA_BLOG_REPO_URL"
+        ssh = (" with its own key" + (" and known hosts %s" % BLOG_KNOWN_HOSTS if BLOG_KNOWN_HOSTS else "")) if BLOG_KEY \
+            else ("; NIWA_BLOG_SSH_KNOWN_HOSTS is used only with NIWA_BLOG_SSH_KEY_FILE" if BLOG_KNOWN_HOSTS else "")
+        return "niwa: blog %s, read only, cloned into %s%s; previews %s" % (redact(BLOG_URL), BLOG_DIR, ssh, previews)
+    if BLOG_KEY or BLOG_KNOWN_HOSTS or BLOG_PREVIEW_SET:
+        return ("niwa: NIWA_BLOG_SSH_KEY_FILE, NIWA_BLOG_SSH_KNOWN_HOSTS and NIWA_BLOG_PREVIEW_URL are used only with "
+                "NIWA_BLOG_REPO_URL")
     return None
 
 
