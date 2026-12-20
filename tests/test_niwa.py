@@ -3556,3 +3556,35 @@ class NogonNamesTest(unittest.TestCase):
             src = f.read()
         self.assertIn("Nogon copy", src)
         self.assertNotIn("Hister copy", src)
+
+
+class ScanLinesTest(unittest.TestCase):
+    """garden.scan_lines: the pre-publish scan by line and rule name, never holding the matched text (niwa check and
+    the Blog tab show findings without the value)."""
+
+    def test_every_check_has_a_rule_name_and_a_message(self):
+        import garden as g
+        self.assertEqual(sorted(g.RULES), sorted([label for _, label, _ in g.CHECKS] + [g.DENY_LABEL]))
+        self.assertEqual(len({rule for rule, _ in g.RULES.values()}), len(g.RULES))        # one name each
+
+    def test_lines_rules_and_no_values(self):
+        import garden as g
+        text = ("---\ntitle: Lanterns\nhost: box.example-tail.ts.net\n---\nPaper and bamboo.\n\n"
+                "The kiln is at 192.168.1.1 and 10.0.0.2.\nMail me at someone@example.org.\nThe workshop is open.\n")
+        found = g.scan_lines(text, g.deny_re(["workshop"]))
+        self.assertEqual(found, [(3, "warn", "tailnet-name", "a tailnet name"),
+                                 (7, "error", "address", "a LAN or tailnet address"),
+                                 (8, "warn", "email", "an email address"),
+                                 (9, "error", "denied-word", "a word on the NIWA_SCAN_DENY list")])
+        for value in ("box.example-tail", "192.168", "10.0.0.2", "someone@", "workshop"):
+            self.assertNotIn(value, repr(found))
+        self.assertEqual(g.scan_lines("Nothing here.\n"), [])
+
+    def test_the_link_probe_is_shared(self):
+        import links
+        with mock.patch.object(links, "fetch_status", side_effect=[(405, ""), (200, "")]):
+            self.assertEqual(links.probe("https://example.com/x"), 200)          # HEAD refused, then GET
+        with mock.patch.object(links, "fetch_status", side_effect=OSError("down")):
+            self.assertIsNone(links.probe("https://example.com/x"))
+        with mock.patch.object(links, "fetch_status", side_effect=links.NotPublic("inside")):
+            self.assertRaises(links.NotPublic, links.probe, "https://example.com/x")

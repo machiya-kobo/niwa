@@ -138,6 +138,24 @@ def public_url(url):
         return False
 
 
+def probe(url):
+    """HTTP status of a link, or None when it can't be reached: HEAD, then GET when HEAD fails or is refused. NotPublic
+    when it leads inside (never fetched). The link table's check and `niwa check` both use it."""
+    for method in ("HEAD", "GET"):
+        try:
+            code, _ = fetch_status(url, method)
+        except NotPublic:
+            raise
+        except Exception:
+            if method == "HEAD":
+                continue
+            return None
+        if method == "HEAD" and code in (405, 403, 501):
+            continue
+        return code
+    return None
+
+
 def extract(text):
     out, seen = [], set()
     for m in URL_RE.finditer(text):
@@ -288,20 +306,7 @@ class Links:
     # -- check -----------------------------------------------------------------
 
     def probe(self, url):
-        """HTTP status of a link, or None when it can't be reached."""
-        for method in ("HEAD", "GET"):
-            try:
-                code, _ = fetch_status(url, method)
-            except NotPublic:
-                raise
-            except Exception:
-                if method == "HEAD":
-                    continue
-                return None
-            if method == "HEAD" and code in (405, 403, 501):
-                continue
-            return code
-        return None
+        return probe(url)
 
     def check(self, rec):
         try:

@@ -46,6 +46,29 @@ CHECKS = [
     ("warn", "email address", re.compile(r"\b[\w.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b", re.I)),
 ]
 DENY_LABEL = "denied word (NIWA_SCAN_DENY)"
+# Each check's rule name and message for findings that must never repeat the matched value (`niwa check`, the Blog tab):
+# label -> (rule, message). The rule names are a contract: the blog's tools read them.
+RULES = {
+    "LAN or tailnet address": ("address", "a LAN or tailnet address"),
+    "MAC address": ("mac-address", "a MAC address"),
+    "key fingerprint or key ID": ("key-id", "a key fingerprint or key ID"),
+    "token or private key": ("token", "a token or private key"),
+    "password or secret mentioned": ("secret", "a password or secret mentioned"),
+    "tailnet name": ("tailnet-name", "a tailnet name"),
+    "email address": ("email", "an email address"),
+    DENY_LABEL: ("denied-word", "a word on the NIWA_SCAN_DENY list"),
+}
+
+
+def scan_lines(text, deny=None):
+    """The pre-publish scan over all of `text` (frontmatter included), by position: [(line, severity, rule, message)],
+    sorted, one per rule and line. severity is CHECKS' ("error" or "warn"); nothing here holds the matched text."""
+    found = set()
+    for severity, label, rx in list(CHECKS) + ([("error", DENY_LABEL, deny)] if deny else []):
+        rule, message = RULES[label]
+        for m in rx.finditer(text):
+            found.add((text.count("\n", 0, m.start()) + 1, severity, rule, message))
+    return sorted(found)
 
 # A long note is a warning, not an error: NIWA_LONG_WORDS (default 800, 0 turns it off).
 try:
