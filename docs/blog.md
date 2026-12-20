@@ -2,7 +2,21 @@
 
 [Back to the README](../README.md)
 
-Niwa can check a blog's posts before they go out, with the same scan it runs on the garden.
+Niwa can show your blog's drafts and posts on its desk, and check them before they go out with the same scan it runs on the garden. The blog is a Jekyll site whose repository is also an Obsidian vault: drafts in `_drafts/`, posts in `_posts/`, a `main` branch you write on and a `publish` branch the public host serves ([the format](https://github.com/machiya-kobo/machiya/blob/main/docs/contracts/blog.md)).
+
+## See your posts: the Blog tab
+
+Set `NIWA_BLOG_REPO_URL` (and a deploy key, `NIWA_BLOG_SSH_KEY_FILE`; [settings](settings.md#your-blog)) and the desk gets a Blog tab. Niwa fetches `main` and `publish` as often as it pulls the vault, and lists:
+
+- **Waiting for Approval:** posts in `_posts/` at `published: false` that the public host doesn't have yet.
+- **Unpublishing:** posts at `published: false` that are still on `publish`. The next publish removes them.
+- **Ready:** drafts you set to `published: true`. The blog's prepare step makes each one a post next.
+- **Drafts:** everything else in `_drafts/`.
+- **Live:** the 20 most recent posts.
+
+Each row has the title, date, category and tags, a Preview button when `NIWA_BLOG_PREVIEW_URL` is set (that address plus `/blog/YYYY/<slug>/`; a draft's slug is its `slug:`, else the one prepare would make from its title), and what the check found: the scan below and dead links. Live posts show dead links only. Niwa checks the links once a week, as it does the garden's, and never sends them to archive.org.
+
+Niwa only reads the blog. It never commits, pushes or edits a post. Templates (`_templates/`), sync-conflict copies (`… (phone conflict …).md`) and pages are left out. The public garden, Gemini and Gopher never show anything from the blog.
 
 ## Check a post: `niwa check`
 

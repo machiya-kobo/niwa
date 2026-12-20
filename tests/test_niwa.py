@@ -2927,11 +2927,18 @@ class PublicGardenTest(unittest.TestCase):
     SENTINELS = ("kura.sentinel", "konbini.sentinel", "nogon.sentinel", "shiori.sentinel", "machiya.sentinel",
                  "blog.sentinel")
 
+    BLOG = ("Washi glue", "The first lantern", "A stand for the lantern", "Night market", "Folding a paper lantern",
+            "Bamboo ribs", "Old workshop notes", 'href="/blog"', "_drafts", "_posts")     # the blog's, with one on
+
     @classmethod
     def setUpClass(cls):
+        import blog
         cls.server = niwa.ThreadingHTTPServer(("127.0.0.1", 0), niwa.make_public_handler())
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
         cls.port = cls.server.server_address[1]
+        _, url = demo_blog(tempfile.mkdtemp(dir=TMP))
+        cls.blog = blog.BlogRepo(url, os.path.join(TMP, "public-blog.git"))
+        assert cls.blog.sync(), cls.blog.error
 
     @classmethod
     def tearDownClass(cls):
@@ -2968,6 +2975,9 @@ class PublicGardenTest(unittest.TestCase):
             mock.patch.object(niwa.garden.konbini, "cards_by_path", lambda *a, **k: {"Notes/Public lantern.md": card}),
             mock.patch.dict(os.environ, MACHIYA_ROOMS="shiori=https://shiori.sentinel.example,"
                                                       "machiya=https://machiya.sentinel.example"),
+            mock.patch.object(niwa, "blog", self.blog),                                   # a blog, with previews
+            mock.patch.object(niwa.shell, "BLOG", True),
+            mock.patch.object(niwa, "BLOG_PREVIEW", "https://blog.sentinel.example/preview"),
         ]
         for p in self.patches:
             p.start()
@@ -3067,20 +3077,23 @@ class PublicGardenTest(unittest.TestCase):
     def test_the_owner_page_would_show_the_sentinels(self):
         _, body = req("/n/Notes/Public%20lantern")      # the owner's own port: the proof the sweep below means something
         for want in ("kura.sentinel", "konbini.sentinel", "nogon.sentinel", "blog.sentinel", "Tend",
-                     'href="https://garden.example/n/Notes/Public%20lantern">Public Page</a>'):
+                     'href="https://garden.example/n/Notes/Public%20lantern">Public Page</a>', 'href="/blog"'):
             self.assertIn(want, body)
+        _, blog = req("/blog")
+        for want in self.BLOG[:7] + ('href="/blog" class="here"', "blog.sentinel.example/preview/blog/2026/washi-glue/"):
+            self.assertIn(want, blog)
 
     def test_public_pages_carry_nothing_of_the_owners(self):
         owner = (("Tailscale-User-Login", "owner@test"), ("Cookie", "theme=night; machiya_session=x"),
                  ("Authorization", "Bearer mch_x"), ("Remote-User", "owner"))
         for path in ("/", "/?type=project", "/n/Notes/Public%20lantern", "/n/Notes/Public%20lantern?preview=1",
                      "/n/MOC/Crafts", "/t/topic/retro", "/tags", "/stream", "/search?q=lantern", "/search?q=secret",
-                     "/feed.xml", "/robots.txt", "/nowhere"):
+                     "/search?q=washi", "/feed.xml", "/robots.txt", "/nowhere", "/blog", "/blog/2026/washi-glue/"):
             for headers in ((), owner):           # an identity header or cookie changes nothing here
                 status, hdrs, body = self.get(path, headers=headers)
                 self.assertIn(status, (200, 404), path)
                 self.assertNotIn("set-cookie", hdrs, path)
-                for bad in self.SENTINELS + ("Secret plan", "Held note", "192.168", "Diary", 'method="post"', "/queue",
+                for bad in self.SENTINELS + self.BLOG + ("Secret plan", "Held note", "192.168", "Diary", 'method="post"', "/queue",
                                              "/settings", "Tend", "synced", "/sw.js", "manifest", "evil.example",
                                              "Publish with", "Publish to garden", "Unpublish", "Preview", 'class="found'):
                     self.assertNotIn(bad, body, (path, bad))
@@ -3095,6 +3108,13 @@ class PublicGardenTest(unittest.TestCase):
         self.assertIn('href="/static/icons/niwa.ico"', body)
         _, _, rss = self.get("/feed.xml")
         self.assertIn("<link>https://garden.example/n/", rss)                    # NIWA_GARDEN_URL, never Host
+
+    def test_gemini_and_gopher_carry_nothing_of_the_blog(self):
+        for sel in ("", "/", "/tags", "/stream", "/t/topic/retro", "/n/Notes/Public%20lantern", "/n/MOC/Crafts", "/random",
+                    "/blog", "/blog/2026/washi-glue/", "/n/_drafts/Night%20market", "/a/_drafts/x.png"):
+            for proto, text in (("gemini", SweepFixesTest.gemini(sel or "/")), ("gopher", SweepFixesTest.gopher(sel))):
+                for bad in self.SENTINELS + self.BLOG + ("/blog",):
+                    self.assertNotIn(bad, text, (proto, sel, bad))
 
     def test_the_header_keeps_the_markup_machiya_css_lays_out_as_one_row(self):
         """From 1100px machiya.css makes .topbar's children the header's own items (display: contents) and seats the
@@ -3183,7 +3203,8 @@ class PublicGardenTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("sandbox", hdrs["content-security-policy"][0])
         for path in ("/queue", "/settings", "/signin", "/signout", "/theme?set=night", "/api/status", "/api/prefs",
-                     "/api/suggestions", "/api/offline", "/api/changelog", "/sw.js", "/manifest.webmanifest", "/offline"):
+                     "/api/suggestions", "/api/offline", "/api/changelog", "/sw.js", "/manifest.webmanifest", "/offline",
+                     "/blog", "/blog/2026/washi-glue/"):
             self.assertEqual(self.get(path)[0], 404, path)
         for method in ("POST", "PUT", "DELETE", "PATCH", "OPTIONS"):
             for path in ("/publish", "/meta", "/dismiss", "/api/suggest", "/api/prefs", "/signin", "/"):
@@ -3899,3 +3920,126 @@ class BlogSourceTest(unittest.TestCase):
         r = run(NIWA_BLOG_PREVIEW_URL="preview.example")
         self.assertIn("NIWA_BLOG_PREVIEW_URL must be an http(s) address", r.stderr)
         self.assertNotIn("Traceback", r.stderr)
+
+
+class BlogTabTest(unittest.TestCase):
+    """/blog: the blog's drafts and posts on the owner's pages, by state, with findings and preview links; never on the
+    public garden, Gemini or Gopher."""
+    TITLES = ("Washi glue", "The first lantern", "A stand for the lantern", "Night market", "Folding a paper lantern",
+              "Bamboo ribs", "A trip to Kyoto", "Old workshop notes")
+
+    @classmethod
+    def setUpClass(cls):
+        import blog
+        import state as state_mod
+        cls.dir = tempfile.mkdtemp(dir=TMP)
+        _, url = demo_blog(cls.dir)
+        cls.blog = blog.BlogRepo(url, os.path.join(cls.dir, "clone.git"))
+        assert cls.blog.sync(), cls.blog.error
+        cls.links = niwa.linkrot.Links(state_mod.State(os.path.join(cls.dir, "blog.sqlite3"), cls.dir),
+                                       blog.LinkSource(cls.blog), [], enabled=False)
+        cls.links.collect()
+        cls.links.store.link_set("https://bamboo.example.org/split", status="dead", http=404)
+        cls.links.store.link_set("https://market.example.net/stalls", status="dead", http=410)
+
+    def setUp(self):
+        self.patches = [mock.patch.object(niwa, "blog", self.blog), mock.patch.object(niwa, "blog_links", self.links),
+                        mock.patch.object(niwa, "BLOG_PREVIEW", "https://preview.example"),
+                        mock.patch.object(niwa.shell, "BLOG", True)]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+
+    def section(self, body, state):
+        start = body.index('id="blog-%s"' % state)
+        end = body.find('<section class="gsec"', start)
+        return body[start:end if end > 0 else len(body)]
+
+    def test_the_tab_lists_every_state_in_order(self):
+        status, headers, body = call("GET", "/blog", {"Tailscale-User-Login": "owner@test"})
+        self.assertEqual((status, headers["Cache-Control"]), (200, "no-store"))           # drafts never stay on a device
+        order = [body.index('id="blog-%s"' % s) for s in ("held", "unpublishing", "ready", "draft", "live")]
+        self.assertEqual(order, sorted(order))
+        held = self.section(body, "held")
+        self.assertIn("Waiting for Approval", held)
+        self.assertIn('<span class="title">Washi glue</span>', held)
+        self.assertIn('<p class="bstate">Waiting for its publish approval.</p>', held)
+        self.assertIn('<a class="button" href="https://preview.example/blog/2026/washi-glue/">Preview</a>', held)
+        self.assertIn('<time datetime="2026-12-18">2026-12-18</time><span class="chip">crafts</span>'
+                      '<span class="tag">washi</span><span class="tag">glue</span>', held)
+        self.assertIn('<span class="chip chk-warn">1 Warning</span>', held)
+        self.assertIn("<li class=\"chk-warn\">Line 11: an email address</li>", held)
+        self.assertNotIn("maker@example.org", body)                                    # never the matched value
+        self.assertIn("The next publish removes it.", self.section(body, "unpublishing"))
+        ready = self.section(body, "ready")
+        self.assertIn('href="https://preview.example/blog/2026/lantern-stand/"', ready)  # its slug: override
+        self.assertIn('<span class="tag">cedar</span><span class="tag">joinery</span>', ready)   # a YAML list, read
+        draft = self.section(body, "draft")
+        self.assertIn('href="https://preview.example/blog/%s/night-market/"' % datetime_today()[:4], draft)
+        self.assertIn('Line 8: a dead link (HTTP 410) <span class="url">https://market.example.net/stalls</span>', draft)
+        live = self.section(body, "live")
+        for title in ("Folding a paper lantern", "Bamboo ribs", "A trip to Kyoto", "Old workshop notes"):
+            self.assertIn(title, live)
+        self.assertIn("a dead link (HTTP 404)", live)                                  # live posts: links only
+        self.assertEqual(live.count("Clean"), 0)
+        self.assertNotIn("(phone conflict", body)
+        self.assertNotIn("{{title}}", body)
+
+    def test_live_posts_get_the_link_check_only(self):
+        import blog
+        post = next(p for p in self.blog.posts() if p.slug == "bamboo-ribs")
+        with mock.patch.object(post, "text", post.text + "\nAt 192.168.1.1.\n"):
+            self.assertEqual([f[2] for f in blog.findings(post, None, self.links)], ["dead-link"])
+        with mock.patch.object(blog, "LIVE_ROWS", 2):
+            live = self.section(req("/blog")[1], "live")
+        self.assertEqual(live.count('<li class="card qrow blogrow">'), 2)
+        self.assertIn("the 2 most recent", live)
+
+    def test_without_a_preview_url_there_are_no_preview_links(self):
+        with mock.patch.object(niwa, "BLOG_PREVIEW", ""):
+            body = req("/blog")[1]
+        self.assertNotIn(">Preview</a>", body)
+        self.assertIn("Washi glue", body)
+
+    def test_a_place_for_the_approval_and_nothing_in_it_yet(self):
+        import gmodern
+        post = next(p for p in self.blog.posts() if p.state == "held")
+        self.assertEqual(gmodern.blog_approval(post), "")
+
+    def test_the_blog_tab_is_the_fourth_and_only_the_owners(self):
+        body = req("/blog")[1]
+        tabbar = body[body.index('<nav class="tabbar"'):]
+        tabbar = tabbar[:tabbar.index("</nav>")]
+        self.assertEqual(re.findall(r"<span>([^<]*)</span></a>", tabbar)[:4], ["Niwa", "Stream", "Tags", "Blog"])
+        self.assertIn('<a href="/blog" class="here" aria-current="page">', tabbar)
+        self.assertIn('href="/blog"', req("/")[1])
+        with mock.patch.object(niwa.shell, "BLOG", False):
+            self.assertNotIn('href="/blog"', req("/")[1])
+        self.assertIn('"^/blog$"', niwa.shell.service_worker("niwa"))                 # never kept by the service worker
+        self.assertEqual(req("/blog", user="stranger@test")[0], 403)
+
+    def test_a_failed_fetch_says_so_and_the_page_still_renders(self):
+        with mock.patch.object(self.blog, "error", "could not read from remote"):
+            status, body = req("/blog")
+        self.assertEqual(status, 200)
+        self.assertIn('<p class="none blogerr">The last fetch failed: could not read from remote.', body)
+        self.assertEqual(niwa.status(owner=False)["blog"], {"on": True, "ok": True})
+
+    def test_the_tabs_text_uses_only_colours_the_contrast_test_checks(self):
+        """Style guide rule 4: the Blog tab adds no colour. Its rules use --fg2 and --menu-muted on a card and --red on the
+        page, which test_chip_colours_pills_and_tinted_rows_stay_readable_in_every_theme checks in all ten themes."""
+        with open(os.path.join(HERE, "..", "app", "static", "niwa.css"), encoding="utf-8") as f:
+            css = f.read()
+        rules = [line for line in css.splitlines() if line.startswith((".blogrow", ".blogerr"))]
+        self.assertTrue(rules)
+        colours = set(re.findall(r"var\((--[\w-]+)", "\n".join(rules))) - {"--fs-s"}          # a type size, not a colour
+        self.assertEqual(colours, {"--fg2", "--menu-muted", "--muted", "--red"})
+        self.assertNotRegex("\n".join(rules), r"#[0-9a-fA-F]{3,6}\b|rgb|hsl")
+
+
+def datetime_today():
+    import datetime
+    return datetime.date.today().isoformat()

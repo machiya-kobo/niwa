@@ -464,6 +464,7 @@ if BLOG_URL:
                                enabled=False)
 else:
     blog, blog_links = None, None
+shell.BLOG = blog is not None
 
 
 def blog_link_worker(first_delay=120, every=3600):
@@ -894,6 +895,9 @@ def make_handler(listener):
                           headers=[NO_STORE])           # the board and Nogon: the owner's, never on a device
             elif gpath == "/queue":
                 self.send(200, gmodern.queue(ctx, base, garden, cards), headers=[NO_STORE])   # unpublished notes
+            elif gpath == "/blog" and blog is not None:     # the blog's drafts and posts: the owner's, never on a device
+                self.send(200, gmodern.blog_page(ctx, base, blog, BLOG_PREVIEW, garden.deny, blog_links),
+                          headers=[NO_STORE])
             elif gpath.startswith("/a/"):
                 full = garden.asset_path(gpath[3:])
                 if full and IMAGE_TYPES.get(os.path.splitext(gpath)[1].lower()):

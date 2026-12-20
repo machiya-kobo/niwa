@@ -32,7 +32,14 @@ house.APP_PREFS = {"linkPreviews": {"type": "bool"}}     # Niwa's own setting th
 NAV = [("/", "garden", "Garden"), ("/stream", "stream", "Stream"), ("/tags", "tags", "Tags")]
 # The public garden (NIWA_PUBLIC_PORT, niwa.py's PublicHandler): its pages carry ctx.public and leave out everything
 # that is the owner's: the desk and the queue, the gear and Settings, the Rooms menu, the status line, the service worker.
-PUBLIC_NAV = NAV
+PUBLIC_NAV = tuple(NAV)
+BLOG = False         # niwa.py: NIWA_BLOG_REPO_URL is set, so the owner's pages have a Blog tab (never the public garden's)
+BLOG_TAB = ("/blog", "blog", "Blog")
+
+
+def nav():
+    """The owner's tabs: the garden's three, and Blog when there is a blog."""
+    return NAV + [BLOG_TAB] if BLOG else list(NAV)
 GARDEN_URL = ""      # niwa.py: NIWA_GARDEN_URL while the public garden is on (the owner's notes link their public page)
 NOINDEX = False      # niwa.py: NIWA_PUBLIC_NOINDEX: the public pages ask search engines not to index them
 
@@ -108,7 +115,7 @@ def manifest(app, theme, headers=None, palette=None):
 
 
 # Navigations the worker never stores: the network, else /offline.
-NETWORK_ONLY = ["^/$", "^/search$", "^/settings$", "^/random$", "^/signin$", "^/queue$", "^/stream$"]
+NETWORK_ONLY = ["^/$", "^/search$", "^/settings$", "^/random$", "^/signin$", "^/queue$", "^/stream$", "^/blog$"]
 
 
 def service_worker(app):
@@ -129,6 +136,7 @@ ICON = {    # Niwa's tabs; the garden is the house's niwa glyph
     "garden": house.GLYPH["niwa"],
     "stream": _SVG % '<path d="M2 8c3-3 5 3 8 0s5 3 8 0 3-3 4 0M2 16c3-3 5 3 8 0s5 3 8 0 3-3 4 0"/>',
     "tags": _SVG % '<path d="M3 12V4h8l9 9-8 8-9-9z"/><circle cx="7" cy="8" r="1.5"/>',
+    "blog": _SVG % '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
 }
 
 
@@ -139,7 +147,7 @@ def header(current, subtitle="", search=True, ctx=None, q=""):
     bar = house.search_bar(q, "/search", "Search the Garden", "Search the Garden") if search else ""
     if public(ctx):
         return house.header(ROOM, PUBLIC_NAV, current, {}, subtitle, settings=False, search=bar)
-    return house.header(ROOM, NAV, current, rooms(), subtitle, who=getattr(ctx, "who", ""), search=bar)
+    return house.header(ROOM, nav(), current, rooms(), subtitle, who=getattr(ctx, "who", ""), search=bar)
 
 
 def footer(with_status=True, is_public=False):
@@ -178,7 +186,7 @@ def page(ctx, what, body, current="", head="", status=True):
     if status and getattr(ctx, "banner", False):
         body = re.sub(r"(<main[^>]*>)", lambda m: m.group(1) + nogonauth.banner_html(), body, count=1)
     meta = nogonauth.signin_meta("/signout") if SIGNIN else ""
-    return house.page(ctx, ROOM, house.title(ROOM, what), body + footer(status), NAV, current, links=rooms(),
+    return house.page(ctx, ROOM, house.title(ROOM, what), body + footer(status), nav(), current, links=rooms(),
                       head=meta + FEED_LINK + head, stylesheets=[static_url("niwa.css")], scripts=[static_url("niwa.js")], icons=ICON,
                       prefs_url=getattr(ctx, "prefs_url", ""), who=getattr(ctx, "who", ""))
 

@@ -4,6 +4,7 @@
 """screenshots - make the README's screenshots from the sample vault.
 
     tools/screenshots [out_dir]          # default: docs/screenshots
+    tools/screenshots --blog out_dir     # the Blog tab instead, on tools/demo-blog's example blog
 
 Copies the sample vault into a throwaway git repository (tools/demo-vault, with a bare remote), starts Niwa on it in the
 background (NIWA_AUTH=open, 127.0.0.1, a free web port, TZ=UTC), takes the shots with Playwright's Chromium, and stops
@@ -12,6 +13,9 @@ Niwa: the desk, a note, the queue and the stream at 1280x800 in light and dark, 
 as visitors see it, at both sizes. PNGs are written as <out_dir>/niwa-<what>-<light|dark>.png and squeezed
 to a small palette when they are over 200 KB. Nothing but the sample vault is ever shown. Niwa's gemini and gopher listeners need ports 1965 and 7070
 free (the web pages work without them).
+
+With --blog it also makes tools/demo-blog's invented example blog (both branches) and sets NIWA_BLOG_REPO_URL and
+NIWA_BLOG_PREVIEW_URL, then takes the desk and the Blog tab at both sizes in light and dark (niwa-blog-*.png).
 
 Needs Playwright for Python with its Chromium (`pip install playwright pillow && playwright install chromium`, in any
 virtual environment) and the packages Niwa itself needs (markdown, pyyaml); run it with that environment's python3.
@@ -30,7 +34,9 @@ import urllib.request
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "docs", "screenshots")
+BLOG = "--blog" in sys.argv[1:]
+ARGS = [a for a in sys.argv[1:] if a != "--blog"]
+OUT = ARGS[0] if ARGS else os.path.join(ROOT, "docs", "screenshots")
 LIMIT = 200 * 1024
 DESKTOP = {"width": 1280, "height": 800}
 PHONE = {"width": 390, "height": 844}
@@ -42,6 +48,12 @@ SHOTS = [                      # (what, path, viewport, themes)
     ("stream", "/stream", DESKTOP, ("light", "dark")),
     ("desk-phone", "/", PHONE, ("light",)),
     ("note-phone", "/n/Notes/Chochin%20folding", PHONE, ("light",)),
+]
+BLOG_SHOTS = [
+    ("desk", "/", DESKTOP, ("light", "dark")),
+    ("blog", "/blog", DESKTOP, ("light", "dark")),
+    ("desk-phone", "/", PHONE, ("light", "dark")),
+    ("blog-phone", "/blog", PHONE, ("light", "dark")),
 ]
 # from the public garden, without the owner's Visitor View banner; a run of its own, so the desk shows the garden off
 PUBLIC_SHOTS = [
@@ -77,6 +89,14 @@ def start(work, env, port):
         time.sleep(0.5)
     stop(server)
     sys.exit("screenshots: Niwa did not start; see %s/log" % work)
+
+
+def wait_for_blog(port):
+    for _ in range(60):
+        if b'"main": "' in urllib.request.urlopen("http://127.0.0.1:%d/api/status" % port, timeout=2).read():
+            return
+        time.sleep(0.5)
+    sys.exit("screenshots: Niwa did not fetch the example blog")
 
 
 def stop(server):
@@ -122,12 +142,22 @@ def main():
                    NIWA_BIND="127.0.0.1", NIWA_PORT=str(port), NIWA_HOST="localhost", TZ="UTC", PYTHONDONTWRITEBYTECODE="1",
                    NIWA_ARCHIVE="none")       # the sample's links never go to archive.org
         for k in [k for k in env if k.startswith(("NIWA_KONBINI", "NIWA_KURA", "NIWA_HISTER", "NIWA_NOGON", "MACHIYA_", "NIWA_PUBLIC",
-                                                  "NIWA_GARDEN_URL"))]:
+                                                  "NIWA_GARDEN_URL", "NIWA_BLOG"))]:
             del env[k]
         os.makedirs(OUT, exist_ok=True)
+        if BLOG:
+            subprocess.run([sys.executable, os.path.join(ROOT, "tools", "demo-blog"), os.path.join(work, "blog"), "--bare"],
+                           check=True, capture_output=True)
+            env.update(NIWA_BLOG_REPO_URL="file://%s.git" % os.path.join(work, "blog"),
+                       NIWA_BLOG_PREVIEW_URL="https://preview.example.com")
         with sync_playwright() as p:
             browser = p.chromium.launch()
             server = start(work, env, port)
+            if BLOG:
+                wait_for_blog(port)
+                shoot(browser, "http://127.0.0.1:%d" % port, BLOG_SHOTS)
+                browser.close()
+                return
             shoot(browser, "http://127.0.0.1:%d" % port, SHOTS)
             stop(server)
             public = free_port()

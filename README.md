@@ -34,7 +34,7 @@ Agentically coded with [Claude Code](https://docs.anthropic.com/en/docs/claude-c
 - Every publish is scanned first (the part you publish): LAN and tailnet addresses, MAC addresses, keys, tokens, tailnet names, email addresses, and any words you list in `NIWA_SCAN_DENY`.
 - Niwa shows each finding in the note. A note with an error stays out of the garden until you publish it with its findings, even if `publish: true` came from somewhere else.
 - Notes in private folders (`NIWA_PRIVATE_FOLDERS`) never publish.
-- Check your blog's posts with the same scan before they go out: `niwa check` ([how](docs/blog.md)).
+- Check your blog's posts with the same scan before they go out, on the desk's Blog tab or with `niwa check` ([how](docs/blog.md)).
 
 ## Keep your links
 
@@ -106,6 +106,7 @@ Ctrl-C stops it, and `rm -rf demo-vault demo-vault.git demo-data` cleans up.
 - **Point it at your own vault:** [a deploy key and a few settings](docs/install.md#your-own-vault).
 - **Let people in, or open a public garden:** [docs/access.md](docs/access.md).
 - **Run it with the rest of Machiya:** [the stack](docs/install.md#as-part-of-the-machiya-stack).
+- **See your blog's drafts and posts on the desk:** [four settings](docs/settings.md#your-blog), [the Blog tab](docs/blog.md).
 - **Every setting:** [docs/settings.md](docs/settings.md).
 - **The API:** [docs/api.md](docs/api.md). **The code:** [docs/layout.md](docs/layout.md).
 

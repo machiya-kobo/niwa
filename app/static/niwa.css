@@ -172,6 +172,16 @@ ul.checklist .how { display: block; margin-top: 2px; color: var(--menu-muted, va
    tools stay on the row in an installed app. */
 @media (min-width: 1100px) { .topbar > .back ~ .subtitle { max-width: calc(clamp(96px, 14vw, 320px) - 44px); } }
 
+/* ---- the Blog tab: the blog's drafts and posts, the owner's only. Text on a card uses the colours the contrast test
+   checks there (--fg2, --menu-muted); the fetch error is --red on the page. ---- */
+.blogrow .meta time { font-variant-numeric: tabular-nums; }
+.blogrow .bstate { margin: 6px 0 0; font-size: var(--fs-s); color: var(--fg2); }
+.blogrow .findings { margin-top: 6px; font-size: var(--fs-s); color: var(--fg2); }
+.blogrow .findings summary { cursor: pointer; }
+.blogrow .findings ul { margin: 4px 0 0; padding-left: 18px; }
+.blogrow .findings .url { overflow-wrap: anywhere; color: var(--menu-muted, var(--muted)); }
+.blogerr { color: var(--red); }
+
 /* ---- phones -------------------------------------------------------------------------------------------------- */
 @media (max-width: 760px) {
   .maps { grid-template-columns: 1fr 1fr; }

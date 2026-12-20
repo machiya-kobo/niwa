@@ -585,6 +585,85 @@ def desk(ctx, base, g, cards, day=None):
     return gpage(ctx, base, "", top(ctx, base, "garden") + body, "garden")
 
 
+# -- the blog: its drafts and posts, read from the blog repo (blog.py), the owner's only ------------------------------
+
+import blog as blog_mod  # noqa: E402
+
+BLOG_SECTIONS = [       # (state, heading, the line each row says about where it is)
+    ("held", "Waiting for Approval", "Waiting for its publish approval."),
+    ("unpublishing", "Unpublishing", "The next publish removes it."),
+    ("ready", "Ready", "The next prepare makes it a post, held for its approval."),
+    ("draft", "Drafts", ""),
+    ("live", "Live", ""),
+]
+
+
+def blog_approval(post):
+    """The place on a row for its publish approval's state (the next step of the blog's desk). Nothing yet."""
+    return ""
+
+
+def blog_findings(found):
+    """A row's findings: a chip with the worst count, and the list under it. A scan finding names its rule and line,
+    never what matched; a dead link shows its address."""
+    errs = sum(1 for f in found if f[1] == "error")
+    warns = len(found) - errs
+    if errs:
+        chip = '<span class="chip chk-err">%d Error%s</span>' % (errs, "" if errs == 1 else "s")
+    elif warns:
+        chip = '<span class="chip chk-warn">%d Warning%s</span>' % (warns, "" if warns == 1 else "s")
+    else:
+        return '<span class="chip chk-ok">Clean</span>', ""
+    items = "".join('<li class="chk-%s">%s%s%s</li>' % (
+        "err" if sev == "error" else "warn", ("Line %d: " % line) if line else "", e(message),
+        (' <span class="url">%s</span>' % e(url)) if url else "") for line, sev, rule, message, url in found)
+    return chip, '<details class="findings"><summary>What the check found</summary><ul>%s</ul></details>' % items
+
+
+def blog_row(post, line, preview, found, live):
+    title = e(post.title)
+    link = (preview + post.url) if preview else ""
+    chips = ['<time datetime="%s">%s</time>' % (e(post.date), e(post.date))]
+    if post.category:
+        chips.append('<span class="chip">%s</span>' % e(post.category))
+    chips += ['<span class="tag">%s</span>' % e(t) for t in post.tags]
+    chip, details = blog_findings(found) if (found or not live) else ("", "")
+    if chip:
+        chips.append(chip)
+    acts = blog_approval(post) + ('<a class="button" href="%s">Preview</a>' % e(link) if link else "")
+    return ('<li class="card qrow blogrow"><div class="qmain"><span class="title">%s</span>%s<div class="meta">%s</div>%s%s</div>'
+            '%s</li>' % (title, ('<p class="snippet">%s</p>' % e(post.description)) if post.description else "",
+                         "".join(chips), ('<p class="bstate">%s</p>' % line) if line else "", details,
+                         ('<div class="qacts">%s</div>' % acts) if acts else ""))
+
+
+def blog_page(ctx, base, blog, preview="", deny=None, links=None):
+    """/blog: the blog's drafts and posts by state (Machiya's docs/contracts/blog.md), each with its findings and a
+    preview link. Read only: nothing here writes to the blog."""
+    listed = blog.listed()
+    parts = [top(ctx, base, "blog"), '<main class="garden blog">',
+             '<p class="none">Your blog&rsquo;s drafts and posts, from its <code>main</code> and <code>publish</code> '
+             'branches. Niwa reads them and never changes them.</p>']
+    if blog.error:
+        parts.append('<p class="none blogerr">The last fetch failed: %s. Niwa tries again at the next poll.</p>' % e(blog.error))
+    shown = 0
+    for state, heading, line in BLOG_SECTIONS:
+        posts = listed[state]
+        if not posts:
+            continue
+        shown += len(posts)
+        live = state == "live"
+        rows = "".join(blog_row(p, line, preview, blog_mod.findings(p, deny, links), live) for p in posts)
+        more = ' <span class="seclink">the %d most recent</span>' % blog_mod.LIVE_ROWS if live and len(posts) >= blog_mod.LIVE_ROWS else ""
+        parts.append(section('%s <span class="chip">%d</span>%s' % (heading, len(posts), more), "",
+                             '<ul class="cards qlist">%s</ul>' % rows, "blog-" + state))
+    if not shown:
+        parts.append(empty("No Posts Yet", "Niwa hasn&rsquo;t fetched the blog yet, or it has no drafts or posts."
+                           if not blog.heads.get("main") else "The blog has no drafts or posts."))
+    parts.append("</main>")
+    return gpage(ctx, base, "Blog", "\n".join(parts), "blog")
+
+
 def today():
     return datetime.date.today()
 
