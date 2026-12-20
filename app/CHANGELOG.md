@@ -12,6 +12,7 @@ Niwa reads your blog: step 1 of making it the blog's desk. It only reads.
 - **`niwa check FILE...`** runs the pre-publish scan and the link check on Markdown and `.html` files, for the blog's prepare step: `python3 app/niwa.py check`. One line of JSON per file, exit 1 on an error, 2 on a usage error and 3 when it can't run (a package missing or too old), so a broken install never reads as a failed check. A finding names its rule and line, never what matched. A tailnet name is an error there. `--no-network` skips the links.
 - **Nothing reaches the public garden, Gemini or Gopher** from the blog. Their tests sweep every route with a blog configured.
 - `/api/status` has a `blog` field.
+- For hosts: the image's Python base re-pinned to its current digest.
 
 ## 0.21.1
 
