@@ -3723,6 +3723,49 @@ class CheckCommandTest(unittest.TestCase):
             os.environ.pop("NIWA_SCAN_DENY", None)
             self.assertEqual(self.run_check("--no-network", post, env={"NIWA_ENV_FILE": envf})[0], 1)
 
+    def test_when_it_cannot_run_it_exits_3_with_one_line_and_no_stdout(self):
+        """A broken install (vaultkit refusing an old Markdown, a missing package), an env file that can't be read or
+        anything unexpected is exit 3, never 1: the blog's prepare must not read it as a failed check."""
+        post = self.file("p.md", "---\ntitle: P\n---\nAt 192.168.1.1.\n")
+        with mock.patch.dict(sys.modules, {"vaultkit": None}):                     # import vaultkit -> ImportError
+            code, out, err = self.run_check("--no-network", post)
+        self.assertEqual((code, out), (3, []))
+        self.assertEqual(err.count("\n"), 1)
+        self.assertRegex(err, r"^niwa check: can't run: (ModuleNotFound|Import)Error: .*vaultkit")
+        code, out, err = self.run_check("--no-network", "--env-file", os.path.join(self.dir, "missing.env"), post)
+        self.assertEqual((code, out, err.count("\n")), (3, [], 1))
+        self.assertIn("env file", err)
+        import garden
+        with mock.patch.object(garden, "scan_lines", side_effect=RuntimeError("boom")):
+            code, out, err = self.run_check("--no-network", self.file("clean.md", "Clean.\n"), post)
+        self.assertEqual((code, out, err), (3, [], "niwa check: can't run: RuntimeError: boom\n"))   # not half the files
+        locked = self.file("locked.md", "x")
+        os.chmod(locked, 0)
+        try:
+            if not os.access(locked, os.R_OK):                                      # (root reads it anyway)
+                code, out, err = self.run_check("--no-network", locked)
+                self.assertEqual((code, out), (2, []))                              # a file it can't read: usage
+                self.assertIn("usage: niwa check", err)
+        finally:
+            os.chmod(locked, 0o600)
+
+    def test_an_old_markdown_exits_3_from_the_command_line(self):
+        """The lead's repro: a python whose Markdown is too old for vaultkit. Here a stand-in markdown 3.7 first on the
+        path."""
+        fake = os.path.join(self.dir, "oldpkgs")
+        os.makedirs(fake)
+        with open(os.path.join(fake, "markdown.py"), "w") as f:
+            f.write("__version__ = '3.7'\n")
+        post = self.file("p.md", "---\ntitle: P\n---\nAt 192.168.1.1.\n")
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("NIWA_", "MACHIYA_"))}
+        env["PYTHONPATH"] = fake
+        r = subprocess.run([sys.executable, os.path.join(HERE, "..", "app", "niwa.py"), "check", "--no-network", post],
+                           capture_output=True, text=True, env=env, cwd=self.dir, timeout=60)
+        self.assertEqual((r.returncode, r.stdout), (3, ""), r.stderr)
+        self.assertEqual(r.stderr.count("\n"), 1, r.stderr)
+        self.assertIn("Python-Markdown 3.11 or later, found 3.7", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
     def test_it_runs_from_a_plain_checkout_with_no_niwa_settings(self):
         post = self.file("p.md", "---\ntitle: P\n---\nAt 192.168.1.1.\n")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("NIWA_", "MACHIYA_"))}

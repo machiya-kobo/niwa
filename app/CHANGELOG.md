@@ -9,7 +9,7 @@ Niwa reads your blog: step 1 of making it the blog's desk. It only reads.
 
 - **A Blog tab on the desk.** Set `NIWA_BLOG_REPO_URL` and the desk lists the blog's posts by state: waiting for approval, unpublishing, ready, drafts, and the 20 most recent live posts. Each row shows the title, date, category and tags, a Preview button (`NIWA_BLOG_PREVIEW_URL`) and what the check found. Live posts show dead links only.
 - **Read only.** Niwa keeps a bare clone of the blog and fetches `main` and `publish` as often as it pulls the vault. It never commits, pushes or edits a post. The blog has its own deploy key (`NIWA_BLOG_SSH_KEY_FILE`), and a URL with a password or token refuses to start. The clone is `NIWA_BLOG_REPO_DIR` (default `blog.git` beside `NIWA_DB`).
-- **`niwa check FILE...`** runs the pre-publish scan and the link check on Markdown and `.html` files, for the blog's prepare step: `python3 app/niwa.py check`. One line of JSON per file, exit 1 on an error. A finding names its rule and line, never what matched. A tailnet name is an error there. `--no-network` skips the links.
+- **`niwa check FILE...`** runs the pre-publish scan and the link check on Markdown and `.html` files, for the blog's prepare step: `python3 app/niwa.py check`. One line of JSON per file, exit 1 on an error, 2 on a usage error and 3 when it can't run (a package missing or too old), so a broken install never reads as a failed check. A finding names its rule and line, never what matched. A tailnet name is an error there. `--no-network` skips the links.
 - **Nothing reaches the public garden, Gemini or Gopher** from the blog. Their tests sweep every route with a blog configured.
 - `/api/status` has a `blog` field.
 

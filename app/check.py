@@ -17,8 +17,10 @@ It checks the whole file, front matter included:
     (which sends the URL to archive.org); unset, nothing goes there.
 
 Severities are "error" and "warning". A message names the rule, never the matched text: the output goes into approval
-cards and agent messages. Exit codes: 0 clean or warnings only, 1 any error, 2 a usage error (nothing printed on
-stdout). It needs python3 with markdown and pyyaml, as Niwa does, and no running Niwa.
+cards and agent messages. Exit codes: 0 clean or warnings only, 1 any error, 2 a usage error (a file that is missing
+or can't be read included), 3 when it can't run (a package missing or too old, an env file that can't be read, anything
+unexpected: one line on stderr). With 2 and 3 nothing is printed on stdout. It needs python3 with markdown and pyyaml,
+as Niwa does, and no running Niwa.
 """
 import concurrent.futures
 import json
@@ -27,7 +29,8 @@ import sys
 
 FILE_TYPES = (".md", ".markdown", ".html")
 PUBLIC_ERRORS = {"tailnet-name"}         # garden warnings that are errors in a public post
-USAGE = "usage: niwa check [--no-network] [--env-file PATH] FILE...  (Markdown or .html files)"
+USAGE = ("usage: niwa check [--no-network] [--env-file PATH] FILE...  (Markdown or .html files)\n"
+         "exit: 0 clean or warnings only, 1 an error found, 2 a usage error, 3 the check can't run")
 
 
 def severity(garden_severity, rule):
@@ -122,12 +125,35 @@ def parse(argv):
     return files, network, env_file
 
 
+class Usage(Exception):
+    """A usage error: exit 2."""
+
+
 def main(argv, out=None, err=None):
+    """Exit 0, 1 or 2 as the contract gives them, and 3 when the check can't run (a package missing or too old, an env
+    file that can't be read, anything unexpected): one line on stderr, nothing on stdout, so a broken install never
+    reads as a failed check."""
     out, err = out or sys.stdout, err or sys.stderr
+    try:
+        lines, failed = run(argv)
+    except Usage as e:
+        print("niwa check: %s\n%s" % (e, USAGE), file=err)
+        return 2
+    except Exception as e:
+        text = " ".join(str(e).split()) or type(e).__name__
+        print("niwa check: can't run: %s: %s" % (type(e).__name__, text[:300]), file=err)
+        return 3
+    for line in lines:                  # only once every file was read and checked
+        print(line, file=out)
+    return 1 if failed else 0
+
+
+def run(argv):
+    """([JSON line per file], whether any file has an error). Usage for a usage error; anything else it raises means
+    the check couldn't run."""
     parsed = parse(argv)
     if isinstance(parsed, str):
-        print("niwa check: %s\n%s" % (parsed, USAGE), file=err)
-        return 2
+        raise Usage(parsed)
     files, network, env_file = parsed
     from vaultkit import envfile
     try:
@@ -136,8 +162,7 @@ def main(argv, out=None, err=None):
         else:
             envfile.load_for("niwa", argv=[])         # NIWA_ENV_FILE, as the server reads it
     except (OSError, ValueError) as e:
-        print("niwa check: env file: %s" % e, file=err)
-        return 2
+        raise RuntimeError("env file: %s" % e) from e
     import garden
     deny = garden.deny_re(w.strip() for w in os.environ.get("NIWA_SCAN_DENY", "").split(","))
     texts = {}
@@ -146,17 +171,16 @@ def main(argv, out=None, err=None):
             with open(f, encoding="utf-8", errors="replace") as fh:
                 texts[f] = fh.read()
         except OSError as e:
-            print("niwa check: %s: %s" % (f, e.strerror or e), file=err)
-            return 2
+            raise Usage("%s: %s" % (f, e.strerror or e))
     wayback = (os.environ.get("NIWA_ARCHIVE") or "").strip().lower() == "wayback"
     results = check_links(texts.values(), wayback) if network else {}
-    failed = False
+    lines, failed = [], False
     for f in files:
         found = scan(texts[f], deny) + (link_findings(texts[f], results) if network else [])
         found.sort(key=lambda x: (x["line"], x["rule"]))
         failed = failed or any(x["severity"] == "error" for x in found)
-        print(json.dumps({"file": f, "findings": found}, ensure_ascii=False), file=out)
-    return 1 if failed else 0
+        lines.append(json.dumps({"file": f, "findings": found}, ensure_ascii=False))
+    return lines, failed
 
 
 if __name__ == "__main__":

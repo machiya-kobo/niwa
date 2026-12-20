@@ -32,7 +32,7 @@ It takes Markdown files (`.md`, `.markdown`) and old posts' `.html`, and prints 
 {"file": "_drafts/folding-a-lantern.md", "findings": [{"line": 9, "severity": "error", "rule": "address", "message": "a LAN or tailnet address"}]}
 ```
 
-A message names the rule and the line, never what matched, so you can paste the output anywhere. It exits 0 when every file is clean or has only warnings, 1 on any error, and 2 when it can't run (no files, an unknown option, a file that isn't there or isn't Markdown or `.html`).
+A message names the rule and the line, never what matched, so you can paste the output anywhere. It exits 0 when every file is clean or has only warnings, 1 on any error, 2 on a usage error (no files, an unknown option, a file that isn't there, can't be read or isn't Markdown or `.html`), and 3 when the check itself can't run (a package missing or too old, an env file that can't be read, anything unexpected), with one line on stderr. On 2 and 3 nothing is printed on stdout, so a broken install never reads as a failed check.
 
 What it checks, in the whole file, front matter included:
 
