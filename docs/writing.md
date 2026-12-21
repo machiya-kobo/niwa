@@ -34,6 +34,10 @@ More private notes.
 - Only `## Garden`, at the start of its line, starts the section (any number of `#`). When something else looks like that heading (indented, underlined, in bold, in a list or a quote, inside an HTML comment), or a code block never closes in a note that has one, Niwa can't be sure what you meant to share. It holds the note back and its page says which line to fix. There is no "publish anyway" for that.
 - The note's page shows how much it publishes: "excerpt, 240 of 3,100 words".
 
+## HTML in a note
+
+What the note's web page leaves out stays out everywhere (0.25.1). HTML comments, scripts, styles and forms, and link definitions nothing uses, don't reach Gemini, Gopher, search, the feed or a promoted draft. Gemini and Gopher show the text of other HTML without its tags. Code is shown as you wrote it. The scan still reads the whole section, comments included.
+
 ## Add short updates
 
 Under a heading called `Updates`, add dated bullets:

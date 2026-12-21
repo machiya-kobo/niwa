@@ -14,6 +14,7 @@
 - `app/gmodern.py` — the pages; `app/feed.py` — `/feed.xml`; `app/shell.py` — Machiya's shared shell (`vaultkit.shell`) as the room `niwa`: header with the Rooms switcher (`MACHIYA_ROOMS`, or Niwa's own Konbini/Kura URLs standing alone), tab bar, footer status line, /settings, PWA
 - `app/stream.py` — the stream (garden half here, board half from [Konbini](https://github.com/machiya-kobo/konbini), the blog's posts from `app/blog.py` on the owner's)
 - `app/smallweb.py` — Gemini and Gopher
+- `app/visible.py` — what a note's web page shows of its Markdown (no comments, scripts or HTML tags), for Gemini, Gopher, search, descriptions and Promote
 - `app/links.py`, `app/nogon.py`, `app/urlnorm.py` — link rot, the Nogon client and the URL rule (`urlnorm.py` is the URL rule used to match a note's link to a cold-archive snapshot; Konbini carries an identical copy)
 - `app/state.py` — link records and garden events
 - `app/writer.py` — the garden's writes

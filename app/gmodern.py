@@ -9,7 +9,7 @@ import re
 
 from links import web_url
 import garden as garden_mod
-from garden import FRONT_RE, STAGES, TYPES, relative, stage_of
+from garden import STAGES, TYPES, relative, stage_of
 from vaultkit import _str
 from shell import COLUMN_TITLES, e
 
@@ -841,9 +841,9 @@ MARKUP_RE = re.compile(r"\[\[(?:[^\]|]+\|)?([^\]]+)\]\]|\[([^\]]*)\]\([^)]*\)|[#
 
 
 def plain(text):
-    """A note body as searchable plain text: no frontmatter, [[links]] and [links](…) as their words, no markup."""
-    body = FRONT_RE.sub("", text, count=1)
-    return " ".join(MARKUP_RE.sub(lambda m: m.group(1) or m.group(2) or " ", body).split())
+    """A note body, as Garden.visible has it, as searchable plain text: [[links]] and [links](…) as their words, no
+    markup."""
+    return " ".join(MARKUP_RE.sub(lambda m: m.group(1) or m.group(2) or " ", text).split())
 
 
 def find(g, q, limit=100):
@@ -854,7 +854,7 @@ def find(g, q, limit=100):
         return []
     found = []
     for n in g.published():
-        body = plain(n.text)
+        body = plain(g.visible(n).plain)
         fields = ((n.title.lower(), 8), (" ".join(n.tags).lower(), 4), ((n.description or "").lower(), 2),
                   (body.lower(), 1))
         score = 0

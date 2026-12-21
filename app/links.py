@@ -283,10 +283,11 @@ class Links:
         (and its copies) with no notes, and is no longer checked or archived."""
         self.garden.index()
         refs = {}
+        shown = getattr(self.garden, "linked_text", lambda n: n.text)     # the blog's posts have no page here
         for n in self.garden.notes.values():
             if not n.published:
                 continue
-            for u in extract(n.text):
+            for u in extract(shown(n)):
                 refs.setdefault(u, set()).add(n.rel)
         added = 0
         for u, rels in refs.items():

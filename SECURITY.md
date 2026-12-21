@@ -29,6 +29,8 @@ affects. You'll get an answer within a week, and a fix or a plan before anything
   show, reaching the website, the public garden, Gemini or Gopher; a note under a `NIWA_PRIVATE_FOLDERS` folder being
   published; text outside a note's Garden section being published ([docs/writing.md](docs/writing.md#publish-part-of-a-note));
   or a note with an unacknowledged scan error (see below) being served anywhere.
+- **Hidden text:** what a note's web page doesn't show (an HTML comment, a script, a form, a dropped attribute) reaching
+  Gemini, Gopher, search, the feed or the Stream, or the first three reaching a promoted draft.
 - **The public garden** (`NIWA_PUBLIC_PORT`): it is meant to face the internet, so anything on it beyond the published
   notes, their tags, the images they show, the public stream and the feed is in scope: a route outside its allow-list
   answering, a method other than GET or HEAD doing anything, a cookie read or set, an identity header

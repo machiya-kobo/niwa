@@ -2884,6 +2884,87 @@ class GardenPostsTest(unittest.TestCase):
             public.shutdown()
 
 
+class VisibleTest(unittest.TestCase):
+    """0.25.1: every channel shows what the note's web page shows (visible.read): a comment, a script, a form and a
+    tag's unknown attributes stay off Gemini, Gopher, search, the feed and the Stream too. Code is shown as it is."""
+    HID = "zqhidden"
+    BODY = ("First words <!-- zqhidden --> of <span data-note=\"zqhidden\">the note</span>.\n\n"
+            "<!--\n## zqhidden\n\n![[lantern.png]] https://zqhidden.example/\n-->\n\n"
+            "<script>\nvar x = \"<b>zqhidden\";\n</script>\n\n"
+            "Before <form>zqhidden <svg><title>zqhidden</title></svg> zqhidden</form> after.\n\n"
+            "[//]: # (zqhidden)\n\n<?zqhidden ?>\n\n"
+            "Code: `<!-- zqinline -->`.\n\n```html\n<!-- zqfenced -->\n<form>zqform</form>\n```\n\n"
+            "A <a href=\"https://e.example/a\">zqlink</a>, <https://e.example/b> and a [ref][r].\n\n[r]: https://e.example/c\n\n"
+            "## Updates\n\n- %s: zqupdate <!-- zqhidden -->\n<!--\n- %s: zqhidden\n-->\n")
+
+    def setUp(self):
+        import datetime
+        today = datetime.date.today().isoformat()
+        self.path = write_note("Notes/Veiled.md", "---\ntitle: Veiled\npublish: true\n---\n" + self.BODY % (today, today))
+        self.n = niwa.garden.get("Notes/Veiled")
+        self.assertTrue(self.n.published)
+
+    def tearDown(self):
+        os.remove(self.path)
+        niwa.garden.revision += "x"
+
+    def channels(self):
+        return {"web": niwa.garden.render(self.n, ""), "gemini": SweepFixesTest.gemini("/n/Notes/Veiled"),
+                "gopher": SweepFixesTest.gopher("/n/Notes/Veiled"),
+                "search text": niwa.gmodern.plain(niwa.garden.visible(self.n).plain)}
+
+    def test_every_channel_shows_what_the_page_shows(self):
+        for name, text in self.channels().items():
+            self.assertNotIn(self.HID, text, name)
+            for word in ("First words", "the note", "Before", "after.", "zqinline", "zqfenced", "zqform", "zqlink", "ref",
+                         "Updates", "zqupdate"):
+                self.assertIn(word, text, (name, word))
+        gem = self.channels()["gemini"]
+        self.assertIn("=> https://e.example/a zqlink\n", gem)
+        self.assertNotIn("<span", gem)
+        self.assertNotIn("<a ", gem)
+
+    def test_the_search_the_feed_the_stream_and_the_images_too(self):
+        import stream
+        self.assertEqual(niwa.gmodern.find(niwa.garden, self.HID), [])
+        self.assertEqual([h[0].rel for h in niwa.gmodern.find(niwa.garden, "zqupdate")], [self.n.rel])
+        self.assertEqual(self.n.description, "First words of the note.")
+        self.assertNotIn(self.HID, niwa.feed.rss("https://g.example", "Niwa", "", niwa.feed.notes(niwa.garden)))
+        self.assertEqual([t for _, t in niwa.garden.updates(self.n)], ["zqupdate"])
+        self.assertNotIn(self.HID, repr(stream.build(niwa.garden, links=None)))
+        self.assertIsNone(niwa.garden.public_asset_path("Notes/lantern.png"))       # only a comment names it
+        niwa.links.collect()
+        self.assertEqual([r["url"] for r in niwa.links.for_note(self.n.rel)],
+                         ["https://e.example/a", "https://e.example/b", "https://e.example/c"])
+
+    def test_a_secret_nobody_sees_still_holds_the_note(self):
+        with open(self.path, "a") as f:
+            f.write("\n<!-- the box is 192.168.1.20 -->\n")
+        niwa.garden.revision += "x"
+        self.assertFalse(niwa.garden.get("Notes/Veiled").published)
+
+    def test_reading_html_the_way_the_page_does(self):
+        import visible
+        for body in ("Plain *text*, a < b, `<b>` no.\n", "    <!-- indented code -->\n\nx", "An unclosed <!-- comment\n\nstays.",
+                     "<https://a.example> <me@a.example>", "```\n<script>x</script>\n```\n", "[a]: https://a.example\n\n[x][a]\n"):
+            v = visible.read(body)
+            self.assertEqual((v.markdown, v.plain, v.hidden, v.exact), (body, body, [], True), body)
+        for body, markdown, plain in (
+                ("a <!-- x --> b", "a b", "a b"),
+                ("one\n<!-- x -->\ntwo", "one\n\ntwo", "one\n\ntwo"),
+                ("one\n\n<!-- x -->\n\ntwo", "one\n\ntwo", "one\n\ntwo"),
+                ("`<form>` <form>x</form> y", "`<form>` y", "`<form>` y"),
+                ("<form><form>x</form>x</form>y", "y", "y"),
+                ("text <textarea>x\n\nx", "text ", "text "),                              # never closed: the rest, as there
+                ("<b>Bold</b> <img src=\"https://a.example/i.png\" alt=\"I\">", None, "Bold ![I](https://a.example/i.png)"),
+                ("one<br>two", None, "one two")):
+            v = visible.read(body)
+            self.assertEqual((v.markdown, v.plain, v.exact), (markdown if markdown is not None else body, plain, True), body)
+        with mock.patch.object(visible, "without", lambda body, hidden: body + "!"):    # should the two ever differ,
+            v = visible.read("one <!-- x --> two **b**")                                  # the page's own text it is
+            self.assertEqual((v.exact, v.plain.strip()), (False, "one  two b"))
+
+
 class PublicBindTest(unittest.TestCase):
     """A mode that believes a login header refuses to start on a non-loopback bind without NIWA_TRUSTED_PROXIES: anyone
     who reaches the port (another container on the network, a LAN peer) could send the header, publish writes included."""

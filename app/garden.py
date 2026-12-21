@@ -21,6 +21,7 @@ import re
 import threading
 
 import sections
+import visible
 from vaultkit import _str
 # The shared vault core (vendored from machiya-kobo/machiya vaultkit/; don't edit app/vaultkit/ here). Re-exported for
 # gmodern and smallweb, which import these names from garden.
@@ -120,6 +121,7 @@ class Garden(Vault):
         self.held = {}       # rel -> the error findings that hold a `publish: true` note back (see _apply_private)
         self._errors = {}    # rel -> (hash of text and deny list, [(label, hit)], digest): the scan's errors, once per text
         self._hits = {}      # rel -> (the same hash, scan_hits): the full scan, once per text (the Queue scans every note)
+        self._visible = {}   # rel -> (text, visible.Visible): what the page shows of the body, once per text
         self._index_lock = threading.RLock()     # one re-index at a time: requests that arrive during it wait for it
         self._applied = None     # the revision whose index and holds are both done
         self.private = private    # folder prefixes ("Private/") whose notes are never queued or published (see the setter)
@@ -138,10 +140,11 @@ class Garden(Vault):
             for n in self.notes.values():
                 if not n.published:
                     continue
-                for m in EMBED_RE.finditer(n.text):
+                text = self.visible(n).markdown
+                for m in EMBED_RE.finditer(text):
                     if m.group(1).strip().lower().endswith(IMAGE_EXT):
                         shown.add(self.assets.get(os.path.basename(m.group(1).strip())))
-                for m in MDIMG_RE.finditer(n.text):
+                for m in MDIMG_RE.finditer(text):
                     if not re.match(r"https?://", m.group(2)):
                         shown.add(self.assets.get(os.path.basename(m.group(2).replace("%20", " "))))
             self._public_assets, self._public_assets_key = shown - {None}, key
@@ -176,7 +179,25 @@ class Garden(Vault):
                 if found and self.hold_digest(n) not in acks.get(n.rel, ()):
                     n.published = False
                     held[n.rel] = found
+            if n.published and not _str(n.fm.get("summary")):
+                body, seen = FRONT_RE.sub("", n.text, count=1), self.visible(n).plain
+                if seen != body:                  # else Note.description makes the same one from the text
+                    n._description = first_paragraph("\n" + seen)
         self.held = held
+
+    def visible(self, note):
+        """What the note's page shows of its body (visible.read), for every channel made from the Markdown: Gemini,
+        Gopher, search, updates, descriptions, a promoted draft. The scan reads the whole text: a secret in a comment
+        still holds the note."""
+        cached = self._visible.get(note.rel)
+        if cached is None or cached[0] != note.text:
+            cached = self._visible[note.rel] = (note.text, visible.read(FRONT_RE.sub("", note.text, count=1)))
+        return cached[1]
+
+    def linked_text(self, note):
+        """Where the link check looks for a note's links: its frontmatter, and what the page shows of its body."""
+        m = FRONT_RE.match(note.text)
+        return (m.group(0) if m else "") + self.visible(note).markdown
 
     def refresh_holds(self):
         """After an acknowledgement: work the holds out again now (the notes haven't changed)."""
@@ -256,10 +277,13 @@ class Garden(Vault):
     def updates(self, note):
         """The note's short dated updates, newest first: [(date, text)]. They are the "- 2026-10-07: text" bullets under
         a heading called Updates, up to the next heading of the same level or above."""
-        m = UPDATES_HEAD.search(note.text)
+        if not UPDATES_HEAD.search(note.text):
+            return []
+        text = self.visible(note).plain
+        m = UPDATES_HEAD.search(text)
         if not m:
             return []
-        rest = note.text[m.end():]
+        rest = text[m.end():]
         end = re.search(r"^#{1,%d}\s" % len(m.group(1)), rest, re.M)
         out = []
         for d, text in UPDATE_LINE.findall(rest[:end.start()] if end else rest):

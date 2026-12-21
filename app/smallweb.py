@@ -25,7 +25,7 @@ import garden as garden_module
 from capped import Capped
 from links import URL_RE
 from vaultkit import websafe
-from garden import CALLOUT_RE, EMBED_RE, FRONT_RE, IMAGE_EXT, LINK_RE, MDIMG_RE, STAGES
+from garden import CALLOUT_RE, EMBED_RE, IMAGE_EXT, LINK_RE, MDIMG_RE, STAGES
 
 # Gopher text is ASCII/ISO-8859-1; replace what it can't carry with ASCII.
 TRANSLIT = {
@@ -60,8 +60,9 @@ IMAGE_MIME = websafe.ASSET_TYPES      # the images a gemini or gopher client is 
 # -- conversion ---------------------------------------------------------------
 
 def to_gemtext(garden, note):
-    """Obsidian Markdown -> gemtext; links become `=>` lines after the block."""
-    body = FRONT_RE.sub("", note.text, count=1)
+    """Obsidian Markdown -> gemtext; links become `=>` lines after the block. Only what the web page shows of the note
+    (Garden.visible): no comment, no script or form, no HTML tag."""
+    body = garden.visible(note).plain
     out, pending, in_code, table = [], [], False, []
 
     def flush_links():
