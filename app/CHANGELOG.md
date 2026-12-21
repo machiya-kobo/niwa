@@ -3,6 +3,20 @@
 Niwa follows [SemVer](https://semver.org). Before 1.0, a new feature, a changed default or setting, or a changed API
 field is a minor bump, and a fix or wording change is a patch. Settings are listed in the README.
 
+## 0.25.1
+
+Fixes from a security review of what Niwa publishes and writes. Nothing to set. Three things you may notice: a note you published "anyway" is held back until you accept it once more, a few notes may be held for a new reason (their page says which line), and with the Nogon sign-in a token can't publish any more.
+
+- **Only your browser publishes** (`NIWA_AUTH=nogon`). Publishing, tending, dismissing, and the blog's Publish and Promote need your sign-in in a browser, or the Tailscale login it falls back to. A token or an app signed in to your account gets 403 there. It still reads, suggests and gets the full `/api/status`. An event never calls a program `web`.
+- **"Publish anyway" covers exactly what you saw.** It now remembers the whole lines the errors are on (a whole private key) and how many there are, so another secret in the same place holds the note again. **Acknowledgements from before 0.25.1 lapse:** those notes leave the garden until you press Publish on their page again.
+- **The scan reads the title, the summary and the tags** the garden publishes, not only the body.
+- **The Garden section ends where you see it end.** Code blocks close as CommonMark closes them, so one that shows another fence can't hide the heading after it, and an underlined or slightly indented heading ends the section too. When something only looks like a Garden heading (indented, underlined, in bold), or a code block never closes in a note that has one, Niwa holds the note and says which line to fix. It used to publish the whole note. A note with no Garden heading still publishes whole ([writing for the garden](https://github.com/machiya-kobo/niwa/blob/main/docs/writing.md#publish-part-of-a-note)).
+- **What a note's page doesn't show stays off every channel.** HTML comments, scripts, forms and unused link definitions no longer reach Gemini, Gopher, search, the feed, the Stream or a promoted draft. Gemini and Gopher show the text of other HTML without its tags.
+- **Promote to post refuses Liquid** (`{%` or `{{`, in code too): the garden shows it as text and Jekyll would run it. HTML that stays in the draft gets a warning.
+- **An edit that didn't take is never "done".** Niwa reads its front matter edit back before it writes it. With two `publish` lines, a quoted key or anything else it can't change cleanly, it writes nothing and says what to fix. A note that isn't UTF-8 gets an answer too, and can be unpublished.
+- **Line ends stay as they were**: publishing a note written with CRLF changes one line, not all of them.
+- **A promoted draft with a Japanese name** is followed to its post like any other.
+
 ## 0.25.0
 
 Niwa turns a garden note into a blog draft: step 4 of making it the blog's desk. It only adds files, and only when you press twice.
