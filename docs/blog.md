@@ -22,6 +22,14 @@ With its own key, the blog clone checks the host's key the way the vault clone d
 
 Niwa only reads the blog, unless you give it a write key (below). It never edits a post's body and never pushes to `publish` or to the blog's public host. Templates (`_templates/`), sync-conflict copies (`… (phone conflict …).md`) and pages are left out. The public garden, Gemini and Gopher never show anything from the blog.
 
+## Your posts in the Stream
+
+Your own Stream also has the blog: each live post on its date, from its file name, as "posted to the blog", with its title and description. Each post waiting for its publish approval is there on its date too, the one the blog's prepare step gave it, as "waiting for approval". Drafts and posts being withdrawn aren't. In an older week the summary counts them.
+
+A live post's title links to the public blog when `NIWA_BLOG_PUBLIC_URL` is set: that address plus the post's `/blog/YYYY/<slug>/` ([settings](settings.md#your-blog)). Without it, and for a post that isn't live yet, the title links to its preview (`NIWA_BLOG_PREVIEW_URL`); without either, there's no link. Niwa works these entries out from the blog clone it already fetched: drawing the Stream adds no fetch.
+
+Only your own pages show them. The public garden's Stream, Gemini, Gopher and the feed never show anything from the blog.
+
 ## Publish a draft
 
 Give Niwa a second deploy key, one that may push to the blog, in `NIWA_BLOG_WRITE_KEY_FILE` ([settings](settings.md#your-blog)), and each draft on the Blog tab gets a Publish button. Ready, held, unpublishing and live posts don't.

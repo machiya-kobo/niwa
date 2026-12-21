@@ -317,6 +317,12 @@ def stream(ctx, base, g, d):
             n = x["count"]
             return ('<li class="dentry systems"><span class="ev ev-systems">system</span> <b>%s</b>: '
                     '<a href="%s">%d change%s</a></li>' % (e(x["host"]), roundup_url(x["date"]), n, "" if n == 1 else "s"))
+        if x["kind"] == "blog":         # the owner's only (stream.build never adds them to the public stream)
+            if modern.public(ctx):
+                return ""
+            title = ('<a href="%s">%s</a>' % (e(x["url"]), e(x["title"]))) if x.get("url") else e(x["title"])
+            return '<li class="dentry blog %s"><span class="ev ev-blog">%s</span> %s%s</li>' % (
+                x["state"], e(x["event"]), title, (' <span class="utext">%s</span>' % e(x["text"])) if x.get("text") else "")
         if x["kind"] == "garden":
             title = ('<a class="thing is-garden" href="%s/n/%s">%s</a>' % (base, quote(x["note_slug"]), e(x["title"]))) if x.get("note_slug") else e(x["title"])
             return '<li class="dentry garden"><span class="ev ev-garden">%s</span> %s%s</li>' % (
@@ -660,11 +666,12 @@ def blog_row(post, line, preview, found, live, base="", publish=False, card=None
                          ('<div class="qacts">%s</div>' % acts) if acts else ""))
 
 
-def blog_page(ctx, base, blog, preview="", deny=None, links=None, preview_error="", publish=False, cards=None):
+def blog_page(ctx, base, blog, preview="", deny=None, links=None, preview_error="", publish=False, cards=None,
+              public_error=""):
     """/blog: the blog's drafts and posts by state (Machiya's docs/contracts/blog.md), each with its findings and a
     preview link, and with publish (the write key) a Publish button on each draft. The page itself writes nothing.
     preview_error: why NIWA_BLOG_PREVIEW_URL was ignored. cards: the publish-card states, {path: card}, as last
-    fetched (never fetched here)."""
+    fetched (never fetched here). public_error: why NIWA_BLOG_PUBLIC_URL was ignored."""
     listed = blog.listed()
     intro = ("Your blog&rsquo;s drafts and posts, from its <code>main</code> and <code>publish</code> branches. "
              + ("Publish on a draft sets it to <code>published: true</code> on <code>main</code>. Niwa changes "
@@ -673,6 +680,9 @@ def blog_page(ctx, base, blog, preview="", deny=None, links=None, preview_error=
     if preview_error:
         parts.append('<p class="none blogerr">No Preview buttons: <code>NIWA_BLOG_PREVIEW_URL</code> was ignored because '
                      '%s. Fix it and restart Niwa.</p>' % e(preview_error))
+    if public_error:
+        parts.append('<p class="none blogerr">No links to the public blog: <code>NIWA_BLOG_PUBLIC_URL</code> was ignored '
+                     'because %s. Fix it and restart Niwa.</p>' % e(public_error))
     if blog.error:
         parts.append('<p class="none blogerr">The last fetch failed: %s. Niwa tries again at the next poll.</p>' % e(blog.error))
     shown = 0

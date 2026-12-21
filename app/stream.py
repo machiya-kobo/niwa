@@ -13,7 +13,11 @@ milestone, then status), a count of everything else, the current next
 step and links back to the card and the garden note. Machine change
 logs collapse to one line per host per day, garden events (planted,
 tended, unpublished) appear, vault housekeeping commits are hidden and
-agent chatter folds into the counts. Nothing appears twice."""
+agent chatter folds into the counts. Nothing appears twice.
+
+With the blog on, the owner's stream also has the blog's posts: each live
+one on its date, "posted to the blog", and each held one on its date,
+"waiting for approval". Gemini, Gopher and the public garden never do."""
 import datetime
 
 from zoneinfo import ZoneInfo
@@ -53,10 +57,33 @@ def window(days):
     return end - datetime.timedelta(days=days + 1), end
 
 
-def build(garden, days=30, links=None, reading=None, public=False):
+def blog_entries(blog, start, end, link):
+    """The blog's entries for the owner's stream: each live post on its date (from the file name) as "posted to the
+    blog", each held post on its date (the one the blog's prepare step gave it) as "waiting for approval". link(post)
+    is where its title goes, or "". A blog that can't be read adds nothing."""
+    import blogrefs
+    out = []
+    for p in blogrefs.posts_of(blog):
+        if p.state not in blogrefs.SHOWN:
+            continue
+        try:
+            d = datetime.date.fromisoformat(p.date)
+        except ValueError:
+            continue
+        if start <= d < end:
+            out.append({"kind": "blog", "date": d, "state": p.state, "title": p.title, "text": p.description,
+                        "event": "posted to the blog" if p.state == "live" else "waiting for approval",
+                        "url": link(p) if link else ""})
+    return out
+
+
+def build(garden, days=30, links=None, reading=None, public=False, blog=None, blog_link=None):
     """reading: optional callable(start, end) -> {"total", "top", "search"} (Nogon,
     owner-only). Pass it only for the owner's web stream, never for gemini or
     gopher.
+
+    blog: the blog (blog.BlogRepo), for the owner's web stream only: its live and held posts become entries of their
+    own kind, linked by blog_link(post). Ignored with public=True.
 
     public=True is the stream for gemini and gopher: garden events about notes that are published now,
     and nothing from the board (no cards, no `next:` steps, no blocked-by text), so nothing about an unpublished
@@ -141,6 +168,8 @@ def build(garden, days=30, links=None, reading=None, public=False):
     if public:      # only what concerns a note that is published now (the others' titles stay private)
         garden_events = [x for x in garden_events if x.get("note_slug")]
     entries = board_entries + garden_events
+    if blog is not None and not public:         # the owner's only: the public stream never shows the blog
+        entries += blog_entries(blog, start, end, blog_link)
 
     # -- weeks -----------------------------------------------------------------------
     this_monday = today() - datetime.timedelta(days=today().weekday())
@@ -150,7 +179,7 @@ def build(garden, days=30, links=None, reading=None, public=False):
         weeks.setdefault(monday, []).append(x)
 
     def order(xs):
-        kind_rank = {"project": 0, "garden": 1, "systems": 2}
+        kind_rank = {"project": 0, "blog": 1, "garden": 2, "systems": 3}
         return sorted(xs, key=lambda x: (kind_rank[x["kind"]], 0 if x.get("moves") or x.get("done") else 1,
                                          (x.get("title") or x.get("host") or "").lower()))
 
@@ -201,6 +230,8 @@ def build(garden, days=30, links=None, reading=None, public=False):
             "systems": sum(x["count"] for x in xs if x["kind"] == "systems"),
             "hosts": len({x["host"] for x in xs if x["kind"] == "systems"}),
             "garden": sum(1 for x in xs if x["kind"] == "garden"),
+            "blog": sum(1 for x in xs if x["kind"] == "blog" and x["state"] == "live"),
+            "waiting": sum(1 for x in xs if x["kind"] == "blog" and x["state"] == "held"),
         }
         week["reading"] = None
         if reading:
@@ -238,4 +269,8 @@ def summary_text(s):
         parts.append("%d system changes on %d host%s" % (s["systems"], s["hosts"], "" if s["hosts"] == 1 else "s"))
     if s["garden"]:
         parts.append("%d garden change%s" % (s["garden"], "" if s["garden"] == 1 else "s"))
+    if s.get("blog"):
+        parts.append("%d blog post%s" % (s["blog"], "" if s["blog"] == 1 else "s"))
+    if s.get("waiting"):
+        parts.append("%d post%s waiting for approval" % (s["waiting"], "" if s["waiting"] == 1 else "s"))
     return "; ".join(parts) or "a quiet week"

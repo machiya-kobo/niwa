@@ -100,6 +100,7 @@ ul.checks li { color: var(--chip); }
 .stream .ev { display: inline-block; font-size: var(--fs-xs); font-weight: 600; margin-right: 4px; }
 .stream .ev::first-letter { text-transform: uppercase; }
 .ev-garden { color: var(--green); } .ev-reading { color: var(--blue); } .ev-systems { color: var(--cyan); }
+.ev-blog { color: var(--orange); }        /* the blog's posts, the owner's stream only */
 ul.digest { list-style: none; padding: 0; margin: 0 0 6px; }
 ul.digest > li { padding: var(--sp-2) 0; border-bottom: 1px solid var(--line); }
 ul.digest.cards > li:not(.card) { padding: 6px 4px; }                         /* a plain row among the cards: no divider */
@@ -116,7 +117,7 @@ li.dentry ul.top { margin: 4px 0 0; padding-left: 18px; color: var(--fg2); font-
 li.dentry ul.top li { margin: 2px 0; }
 li.dentry .next, ul.nowlist-s .next { margin: 4px 0 0; color: var(--muted); font-size: 12.5px; }
 ul.nowlist-s .blocked { margin: 4px 0 0; color: var(--red); font-size: 12.5px; }
-li.dentry.systems, li.dentry.garden { color: var(--muted); font-size: var(--fs-s); }
+li.dentry.systems, li.dentry.garden, li.dentry.blog { color: var(--muted); font-size: var(--fs-s); }
 .reading { margin: 4px 0 var(--sp-2); color: var(--muted); font-size: var(--fs-s); }
 .dayhead { margin: 14px 4px 6px; font-size: var(--fs-s); color: var(--muted); font-weight: 600; }
 .week details summary { cursor: pointer; padding: var(--sp-2) 0; color: var(--fg2); }

@@ -2994,7 +2994,10 @@ class PublicGardenTest(unittest.TestCase):
             mock.patch.object(niwa, "blog", self.blog),                                   # a blog, with previews
             mock.patch.object(niwa.shell, "BLOG", True),
             mock.patch.object(niwa, "BLOG_PREVIEW", "https://blog.sentinel.example/preview"),
+            mock.patch.object(niwa, "BLOG_PUBLIC", "https://blog.sentinel.example/public"),
             mock.patch.object(niwa, "blog_publisher", blogpublish.Publisher(self.blog, "/keys/blog.sentinel")),   # Publish on
+            # a day when the demo blog has a live and a held post in the stream's 30 days (0.24.0)
+            mock.patch.object(niwa.stream, "today", lambda: __import__("datetime").date(2026, 12, 20)),
         ]
         for p in self.patches:
             p.start()
@@ -3099,6 +3102,10 @@ class PublicGardenTest(unittest.TestCase):
         _, blog = req("/blog")
         for want in self.BLOG[:8] + ('href="/blog" class="here"', "blog.sentinel.example/preview/blog/2026/washi-glue/"):
             self.assertIn(want, blog)
+        _, owner_stream = req("/stream")          # the blog's entries, which the public /stream and gemini/gopher never show
+        for want in ("posted to the blog", "Choosing washi", "blog.sentinel.example/public/blog/2026/choosing-washi/",
+                     "waiting for approval", "Washi glue", "blog.sentinel.example/preview/blog/2026/washi-glue/"):
+            self.assertIn(want, owner_stream)
 
     def test_public_pages_carry_nothing_of_the_owners(self):
         owner = (("Tailscale-User-Login", "owner@test"), ("Cookie", "theme=night; machiya_session=x"),
@@ -3112,7 +3119,8 @@ class PublicGardenTest(unittest.TestCase):
                 self.assertNotIn("set-cookie", hdrs, path)
                 for bad in self.SENTINELS + self.BLOG + ("Secret plan", "Held note", "192.168", "Diary", 'method="post"', "/queue",
                                              "/settings", "Tend", "synced", "/sw.js", "manifest", "evil.example",
-                                             "Publish with", "Publish to garden", "Unpublish", "Preview", 'class="found'):
+                                             "Publish with", "Publish to garden", "Unpublish", "Preview", 'class="found',
+                                             "posted to the blog", "waiting for approval", "ev-blog"):
                     self.assertNotIn(bad, body, (path, bad))
         _, hdrs, body = self.get("/n/Notes/Public%20lantern")
         self.assertIn("Public lantern", body)
@@ -3152,7 +3160,7 @@ class PublicGardenTest(unittest.TestCase):
         for sel in ("", "/", "/tags", "/stream", "/t/topic/retro", "/n/Notes/Public%20lantern", "/n/MOC/Crafts", "/random",
                     "/blog", "/blog/2026/washi-glue/", "/n/_drafts/Night%20market", "/a/_drafts/x.png"):
             for proto, text in (("gemini", SweepFixesTest.gemini(sel or "/")), ("gopher", SweepFixesTest.gopher(sel))):
-                for bad in self.SENTINELS + self.BLOG + ("/blog",):
+                for bad in self.SENTINELS + self.BLOG + ("/blog", "posted to the blog", "waiting for approval", "blog post"):
                     self.assertNotIn(bad, text, (proto, sel, bad))
 
     def test_the_header_keeps_the_markup_machiya_css_lays_out_as_one_row(self):
@@ -4078,7 +4086,8 @@ class BlogSourceTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[-2:], [
             "'' ''", "niwa: NIWA_BLOG_SSH_KEY_FILE, NIWA_BLOG_SSH_KNOWN_HOSTS, NIWA_BLOG_PREVIEW_URL, "
-                     "NIWA_BLOG_WRITE_KEY_FILE and NIWA_BLOG_PUBLISH_STATE_URL are used only with NIWA_BLOG_REPO_URL"])
+                     "NIWA_BLOG_PUBLIC_URL, NIWA_BLOG_WRITE_KEY_FILE and NIWA_BLOG_PUBLISH_STATE_URL are used only with "
+                     "NIWA_BLOG_REPO_URL"])
         r = run(NIWA_BLOG_REPO_URL=self.url, NIWA_BLOG_PREVIEW_URL=bad)       # the blog on: previews off, and why
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[-2], "'' 'it must not carry a user name or password'")
@@ -4665,8 +4674,8 @@ class BlogPublishPageTest(unittest.TestCase):
         self.assertIn(", read only, cloned into", r.stdout.splitlines()[-1])
         r = run(NIWA_BLOG_WRITE_KEY_FILE=key)
         self.assertEqual(r.stdout.splitlines()[-2:], ["False", "niwa: NIWA_BLOG_SSH_KEY_FILE, NIWA_BLOG_SSH_KNOWN_HOSTS, "
-                         "NIWA_BLOG_PREVIEW_URL, NIWA_BLOG_WRITE_KEY_FILE and NIWA_BLOG_PUBLISH_STATE_URL are used only "
-                         "with NIWA_BLOG_REPO_URL"])
+                         "NIWA_BLOG_PREVIEW_URL, NIWA_BLOG_PUBLIC_URL, NIWA_BLOG_WRITE_KEY_FILE and "
+                         "NIWA_BLOG_PUBLISH_STATE_URL are used only with NIWA_BLOG_REPO_URL"])
 
 
 class BlogCardsTest(unittest.TestCase):
@@ -4817,17 +4826,167 @@ class BlogCardsTest(unittest.TestCase):
                                              env=dict(env, **extra), capture_output=True, text=True, timeout=60)
         r = run(NIWA_BLOG_PREVIEW_URL="https://preview.example/drafts/")
         self.assertEqual(r.stdout.splitlines()[-2], "https://preview.example/drafts/_preview/publish.json", r.stderr)
-        self.assertIn("; publish cards https://preview.example/drafts/_preview/publish.json; previews", r.stdout)
+        self.assertIn("; publish cards https://preview.example/drafts/_preview/publish.json; public blog off; previews",
+                      r.stdout)
         r = run(NIWA_BLOG_PREVIEW_URL="https://preview.example", NIWA_BLOG_PUBLISH_STATE_URL="https://cards.example/p.json")
         self.assertEqual(r.stdout.splitlines()[-2], "https://cards.example/p.json")
         r = run(NIWA_BLOG_PUBLISH_STATE_URL="https://cards.example/p.json")                  # no preview needed
         self.assertEqual(r.stdout.splitlines()[-2], "https://cards.example/p.json")
         r = run()
         self.assertEqual(r.stdout.splitlines()[-2], "None")
-        self.assertIn("; publish cards off; previews off", r.stdout)
+        self.assertIn("; publish cards off; public blog off; previews off", r.stdout)
         r = run(NIWA_BLOG_PREVIEW_URL="https://preview.example", NIWA_BLOG_PUBLISH_STATE_URL="https://u:s3cr3tvalue@c.example/")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[-2], "None")                          # a bad one: off, never the value
         self.assertIn("; publish cards off: NIWA_BLOG_PUBLISH_STATE_URL ignored, it must not carry a user name or "
                       "password;", r.stdout)
         self.assertNotIn("s3cr3tvalue", r.stdout + r.stderr)
+
+
+class BlogStreamTest(unittest.TestCase):
+    """0.24.0: the blog's posts in the owner's Stream, as entries of their own kind: each live post on its date,
+    "posted to the blog", each held one on its date, "waiting for approval". Never in the public stream, Gemini or
+    Gopher (PublicGardenTest sweeps those with these entries present)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import blog
+        cls.dir = tempfile.mkdtemp(dir=TMP)
+        _, url = demo_blog(cls.dir)
+        cls.blog = blog.BlogRepo(url, os.path.join(cls.dir, "clone.git"))
+        assert cls.blog.sync(), cls.blog.error
+
+    def setUp(self):
+        import datetime
+        self.patches = [mock.patch.object(niwa.stream, "today", lambda: datetime.date(2026, 12, 20)),
+                        mock.patch.object(niwa, "blog", self.blog), mock.patch.object(niwa.shell, "BLOG", True),
+                        mock.patch.object(niwa, "BLOG_PREVIEW", "https://preview.example"),
+                        mock.patch.object(niwa, "BLOG_PUBLIC", "https://blog.example.com")]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+
+    def blog_entries(self, d):
+        return [x for w in d["weeks"] for x in [y for day in w["days"] for y in day["entries"]] + w["entries"]
+                if x["kind"] == "blog"]
+
+    def test_live_and_held_posts_are_entries_on_their_dates(self):
+        import datetime
+        d = niwa.stream.build(niwa.garden, blog=self.blog, blog_link=niwa.blog_post_link)
+        got = [(x["date"], x["state"], x["event"], x["title"], x["text"], x["url"]) for x in self.blog_entries(d)]
+        self.assertEqual(sorted(got), [
+            (datetime.date(2026, 12, 16), "live", "posted to the blog", "Choosing washi",
+             "Which paper lets the light through.", "https://blog.example.com/blog/2026/choosing-washi/"),
+            (datetime.date(2026, 12, 18), "held", "waiting for approval", "Washi glue", "Wheat paste, thin.",
+             "https://preview.example/blog/2026/washi-glue/")])            # held: not on the public blog yet
+        # drafts, the ready one, the one being withdrawn and live posts older than the 30 days: none
+        week = d["weeks"][0]
+        self.assertTrue(week["current"])
+        self.assertEqual([day["date"] for day in week["days"] if any(x["kind"] == "blog" for x in day["entries"])],
+                         [datetime.date(2026, 12, 18), datetime.date(2026, 12, 16)])
+
+    def test_the_link_falls_back_to_the_preview_then_to_none(self):
+        with mock.patch.object(niwa, "BLOG_PUBLIC", ""):
+            urls = {x["title"]: x["url"] for x in self.blog_entries(
+                niwa.stream.build(niwa.garden, blog=self.blog, blog_link=niwa.blog_post_link))}
+        self.assertEqual(urls["Choosing washi"], "https://preview.example/blog/2026/choosing-washi/")
+        with mock.patch.object(niwa, "BLOG_PUBLIC", ""), mock.patch.object(niwa, "BLOG_PREVIEW", ""):
+            _, body = req("/stream")
+        self.assertIn('<li class="dentry blog live"><span class="ev ev-blog">posted to the blog</span> Choosing washi '
+                      '<span class="utext">Which paper lets the light through.</span></li>', body)
+
+    def test_the_owners_stream_shows_them(self):
+        status, headers, body = call("GET", "/stream", {"Tailscale-User-Login": "owner@test"})
+        self.assertEqual((status, headers["Cache-Control"]), (200, "no-store"))
+        self.assertIn('<li class="dentry blog live"><span class="ev ev-blog">posted to the blog</span> '
+                      '<a href="https://blog.example.com/blog/2026/choosing-washi/">Choosing washi</a> '
+                      '<span class="utext">Which paper lets the light through.</span></li>', body)
+        self.assertIn('<li class="dentry blog held"><span class="ev ev-blog">waiting for approval</span> '
+                      '<a href="https://preview.example/blog/2026/washi-glue/">Washi glue</a>', body)
+        for never in ("Night market", "A stand for the lantern", "The first lantern", "Folding a paper lantern"):
+            self.assertNotIn(never, body)
+        self.assertIn('<h4 class="dayhead">Wed Dec 16</h4>', body)
+
+    def test_an_older_week_counts_them(self):
+        import datetime
+        with mock.patch.object(niwa.stream, "today", lambda: datetime.date(2026, 12, 30)):
+            d = niwa.stream.build(niwa.garden, blog=self.blog, blog_link=niwa.blog_post_link)
+        week = next(w for w in d["weeks"] if w["start"] == datetime.date(2026, 12, 14))
+        self.assertEqual(sorted(x["title"] for x in week["entries"] if x["kind"] == "blog"), ["Choosing washi", "Washi glue"])
+        self.assertEqual((week["summary"]["blog"], week["summary"]["waiting"]), (1, 1))
+        text = niwa.stream.summary_text(week["summary"])
+        self.assertTrue(text.endswith("1 blog post; 1 post waiting for approval"), text)
+        self.assertEqual(niwa.stream.summary_text({"done": [], "started": [], "milestones": 0, "updates": 0,
+                                                   "systems": 0, "garden": 0}), "a quiet week")   # an old summary still reads
+
+    def test_never_without_the_blog_or_in_the_public_stream(self):
+        self.assertEqual(self.blog_entries(niwa.stream.build(niwa.garden)), [])
+        self.assertEqual(self.blog_entries(niwa.stream.build(niwa.garden, public=True, blog=self.blog,
+                                                             blog_link=niwa.blog_post_link)), [])
+        with mock.patch.object(niwa, "blog", None), mock.patch.object(niwa.shell, "BLOG", False):
+            body = req("/stream")[1]
+        self.assertNotIn("Choosing washi", body)
+        self.assertNotIn("ev-blog", body)
+
+    def test_a_blog_that_cant_be_read_leaves_the_stream_as_it_was(self):
+        import blog
+        out = io.StringIO()
+        with mock.patch.object(self.blog, "posts", side_effect=blog.BlogError("git cat-file failed")), \
+                mock.patch.object(sys, "stdout", out):
+            status, body = req("/stream")
+        self.assertEqual(status, 200)
+        self.assertNotIn("ev-blog", body)
+        self.assertIn("niwa: blog: git cat-file failed", out.getvalue())
+
+    def test_the_entry_colour_is_one_the_contrast_test_checks(self):
+        """Style guide rule 4: .ev-blog is --orange, which the chip contrast test checks on the page and on a card in
+        all ten themes."""
+        with open(os.path.join(HERE, "..", "app", "static", "niwa.css"), encoding="utf-8") as f:
+            css = f.read()
+        self.assertIn(".ev-blog { color: var(--orange); }", css)
+
+
+class BlogPublicUrlTest(unittest.TestCase):
+    """0.24.0: NIWA_BLOG_PUBLIC_URL, the public blog's address, read like NIWA_BLOG_PREVIEW_URL: a bad one turns its
+    links off and never stops Niwa, and nothing names its value."""
+
+    def test_the_setting(self):
+        _, url = demo_blog(tempfile.mkdtemp(dir=TMP))
+        d = tempfile.mkdtemp(prefix="niwa-public-blog-", dir=TMP)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("NIWA_BLOG", "MACHIYA_"))}
+        env.update(NIWA_DB=os.path.join(d, "niwa.sqlite3"))
+        code = "import niwa; print(repr(niwa.BLOG_PUBLIC), repr(niwa.BLOG_PUBLIC_ERROR)); print(niwa.blog_start_line())"
+        run = lambda **extra: subprocess.run([sys.executable, "-c", code], cwd=os.path.join(HERE, "..", "app"),
+                                             env=dict(env, **extra), capture_output=True, text=True, timeout=60)
+        r = run(NIWA_BLOG_REPO_URL=url, NIWA_BLOG_PUBLIC_URL="https://blog.example.com/")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-2], "'https://blog.example.com' ''")
+        self.assertIn("; public blog https://blog.example.com; previews off", r.stdout.splitlines()[-1])
+        for bad, why in (("https://me:s3cr3tvalue@blog.example.com", "it must not carry a user name or password"),
+                         ("blog.example.com", "it must start with http:// or https://"),
+                         ("https://blog.example.com/?s3cr3tvalue", "it must not have a query (?) or a fragment (#)")):
+            r = run(NIWA_BLOG_REPO_URL=url, NIWA_BLOG_PUBLIC_URL=bad)
+            self.assertEqual(r.returncode, 0, r.stderr)                            # Niwa starts, links off
+            self.assertEqual(r.stdout.splitlines()[-2], "'' %r" % why)
+            self.assertIn("; public blog off: NIWA_BLOG_PUBLIC_URL ignored, %s; previews" % why, r.stdout)
+            self.assertNotIn("s3cr3tvalue", r.stdout + r.stderr)
+            self.assertNotIn("blog.example.com", r.stdout.splitlines()[-1].split("; public blog")[1])
+        r = run(NIWA_BLOG_PUBLIC_URL="https://me:s3cr3tvalue@blog.example.com")    # the blog off: not even read
+        self.assertEqual(r.stdout.splitlines()[-2], "'' ''")
+        self.assertIn("NIWA_BLOG_PUBLIC_URL", r.stdout.splitlines()[-1])
+        self.assertIn("used only with NIWA_BLOG_REPO_URL", r.stdout.splitlines()[-1])
+
+    def test_the_blog_tab_says_why_it_was_ignored(self):
+        import blog
+        b = blog.BlogRepo(demo_blog(tempfile.mkdtemp(dir=TMP))[1], os.path.join(TMP, "public-url-blog.git"))
+        assert b.sync(), b.error
+        with mock.patch.object(niwa, "blog", b), mock.patch.object(niwa.shell, "BLOG", True), \
+                mock.patch.object(niwa, "BLOG_PUBLIC_ERROR", "it must start with http:// or https://"):
+            body = req("/blog")[1]
+        self.assertIn('<p class="none blogerr">No links to the public blog: <code>NIWA_BLOG_PUBLIC_URL</code> was ignored '
+                      'because it must start with http:// or https://. Fix it and restart Niwa.</p>', body)
+        with mock.patch.object(niwa, "blog", b), mock.patch.object(niwa.shell, "BLOG", True):
+            self.assertNotIn("NIWA_BLOG_PUBLIC_URL", req("/blog")[1])

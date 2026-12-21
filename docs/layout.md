@@ -6,10 +6,11 @@
 - `app/blog.py` — the blog as a second, read-only source: its bare clone, the post states from `main` and `publish`, and each post's findings ([blog.md](blog.md))
 - `app/blogcards.py` — each held post's publish-approval state, read from the blog host's `_preview/publish.json` in the background and shown on the Blog tab ([blog.md](blog.md))
 - `app/blogpublish.py` — the Publish button's one write to the blog: `published: true` on a draft, as one commit pushed to `main` with its own key and verbs ([blog.md](blog.md#publish-a-draft))
+- `app/blogrefs.py` — the blog on the owner's own pages, read-only: where a post's title links (the public blog, else its preview), for the Stream's blog entries ([blog.md](blog.md#your-posts-in-the-stream))
 - `app/check.py` — `niwa check FILE...` (`python3 app/niwa.py check`): the pre-publish scan and the link check on files, for a blog's prepare step ([blog.md](blog.md))
 - `app/garden.py` — the garden over [vaultkit](https://github.com/machiya-kobo/machiya/blob/main/docs/vaultkit.md)'s `Vault`: published notes, relations, the pre-publish check, the queue
 - `app/gmodern.py` — the pages; `app/feed.py` — `/feed.xml`; `app/shell.py` — Machiya's shared shell (`vaultkit.shell`) as the room `niwa`: header with the Rooms switcher (`MACHIYA_ROOMS`, or Niwa's own Konbini/Kura URLs standing alone), tab bar, footer status line, /settings, PWA
-- `app/stream.py` — the stream (garden half here, board half from [Konbini](https://github.com/machiya-kobo/konbini))
+- `app/stream.py` — the stream (garden half here, board half from [Konbini](https://github.com/machiya-kobo/konbini), the blog's posts from `app/blog.py` on the owner's)
 - `app/smallweb.py` — Gemini and Gopher
 - `app/links.py`, `app/nogon.py`, `app/urlnorm.py` — link rot, the Nogon client and the URL rule (`urlnorm.py` is the URL rule used to match a note's link to a cold-archive snapshot; Konbini carries an identical copy)
 - `app/state.py` — link records and garden events

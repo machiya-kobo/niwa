@@ -37,6 +37,7 @@ ENV_FILE = envfile.load_for("niwa")
 import blog as blog_mod  # noqa: E402
 import blogcards  # noqa: E402
 import blogpublish  # noqa: E402
+import blogrefs  # noqa: E402
 import feed  # noqa: E402
 import gmodern  # noqa: E402
 import links as linkrot  # noqa: E402
@@ -468,14 +469,22 @@ BLOG_CARDS_SET = os.environ.get("NIWA_BLOG_PUBLISH_STATE_URL", "").strip()
 # there must never take the garden down. NIWA_BLOG_REPO_URL stays strict (BlogRepo refuses a URL with a password or
 # token) because that is a secret-safety rule, not a link: running anyway would put the secret in git's argv and the
 # clone's config.
+# NIWA_BLOG_PUBLIC_URL, the public blog's address, is read the same way: it only adds links to the owner's pages (the
+# Stream's blog entries), so a bad one turns those links off (BLOG_PUBLIC_ERROR) and Niwa starts.
 BLOG_PREVIEW_SET = bool(os.environ.get("NIWA_BLOG_PREVIEW_URL", "").strip())
+BLOG_PUBLIC_SET = bool(os.environ.get("NIWA_BLOG_PUBLIC_URL", "").strip())
 BLOG_PREVIEW, BLOG_PREVIEW_ERROR = "", ""
+BLOG_PUBLIC, BLOG_PUBLIC_ERROR = "", ""
 if BLOG_URL:
     blog = blog_mod.BlogRepo(BLOG_URL, BLOG_DIR, BLOG_KEY, BLOG_KNOWN_HOSTS)
     try:
         BLOG_PREVIEW = blog_mod.preview_prefix(os.environ.get("NIWA_BLOG_PREVIEW_URL"))
     except blog_mod.BlogError as exc:
         BLOG_PREVIEW_ERROR = str(exc)
+    try:
+        BLOG_PUBLIC = blog_mod.preview_prefix(os.environ.get("NIWA_BLOG_PUBLIC_URL"))
+    except blog_mod.BlogError as exc:
+        BLOG_PUBLIC_ERROR = str(exc)
     blog_links = linkrot.Links(State(os.path.join(DATA_DIR, "blog.sqlite3"), BLOG_DIR), blog_mod.LinkSource(blog), [],
                                enabled=False)
 else:
@@ -503,6 +512,11 @@ if blog is not None:
 shell.BLOG = blog is not None
 
 
+def blog_post_link(post):
+    """Where a blog post's title goes on the owner's pages: the public blog, else its preview, else nowhere."""
+    return blogrefs.post_link(post, BLOG_PUBLIC, BLOG_PREVIEW)
+
+
 def blog_start_line():
     """The blog's line at start: where it is cloned and whether previews are on (and why not, never the value), or the
     note that its other settings need NIWA_BLOG_REPO_URL; None when nothing of the blog is set."""
@@ -516,10 +530,12 @@ def blog_start_line():
             "read only (Publish off: %s)" % BLOG_PUBLISH_ERROR if BLOG_PUBLISH_ERROR else "read only"
         cards = blog_cards.url if blog_cards is not None else \
             "off: NIWA_BLOG_PUBLISH_STATE_URL ignored, %s" % BLOG_CARDS_ERROR if BLOG_CARDS_ERROR else "off"
-        return "niwa: blog %s, %s, cloned into %s%s; publish cards %s; previews %s" % (
-            redact(BLOG_URL), mode, BLOG_DIR, ssh, cards, previews)
-    if BLOG_KEY or BLOG_KNOWN_HOSTS or BLOG_PREVIEW_SET or BLOG_WRITE_KEY or BLOG_CARDS_SET:
-        return ("niwa: NIWA_BLOG_SSH_KEY_FILE, NIWA_BLOG_SSH_KNOWN_HOSTS, NIWA_BLOG_PREVIEW_URL, "
+        public = BLOG_PUBLIC or ("off: NIWA_BLOG_PUBLIC_URL ignored, %s" % BLOG_PUBLIC_ERROR if BLOG_PUBLIC_ERROR
+                                 else "off")
+        return "niwa: blog %s, %s, cloned into %s%s; publish cards %s; public blog %s; previews %s" % (
+            redact(BLOG_URL), mode, BLOG_DIR, ssh, cards, public, previews)
+    if BLOG_KEY or BLOG_KNOWN_HOSTS or BLOG_PREVIEW_SET or BLOG_WRITE_KEY or BLOG_CARDS_SET or BLOG_PUBLIC_SET:
+        return ("niwa: NIWA_BLOG_SSH_KEY_FILE, NIWA_BLOG_SSH_KNOWN_HOSTS, NIWA_BLOG_PREVIEW_URL, NIWA_BLOG_PUBLIC_URL, "
                 "NIWA_BLOG_WRITE_KEY_FILE and NIWA_BLOG_PUBLISH_STATE_URL are used only with NIWA_BLOG_REPO_URL")
     return None
 
@@ -948,14 +964,16 @@ def make_handler(listener):
                 self.send(200, gmodern.tags_page(ctx, base, garden))
             elif gpath == "/stream":
                 reading = nogon.saved_between if nogon else None  # owner-only (never gemini or gopher)
-                self.send(200, gmodern.stream(ctx, base, garden, stream.build(garden, links=links, reading=reading)),
-                          headers=[NO_STORE])           # the board and Nogon: the owner's, never on a device
+                self.send(200, gmodern.stream(ctx, base, garden, stream.build(garden, links=links, reading=reading,
+                                                                              blog=blog, blog_link=blog_post_link)),
+                          headers=[NO_STORE])           # the board, Nogon and the blog: the owner's, never on a device
             elif gpath == "/queue":
                 self.send(200, gmodern.queue(ctx, base, garden, cards), headers=[NO_STORE])   # unpublished notes
             elif gpath == "/blog" and blog is not None:     # the blog's drafts and posts: the owner's, never on a device
                 self.send(200, gmodern.blog_page(ctx, base, blog, BLOG_PREVIEW, garden.deny, blog_links,
                                                     BLOG_PREVIEW_ERROR, publish=blog_publisher is not None,
-                                                    cards=blog_cards.cards if blog_cards is not None else None),
+                                                    cards=blog_cards.cards if blog_cards is not None else None,
+                                                    public_error=BLOG_PUBLIC_ERROR),
                           headers=[NO_STORE])
             elif gpath.startswith("/a/"):
                 full = garden.asset_path(gpath[3:])
