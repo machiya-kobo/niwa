@@ -30,6 +30,17 @@ A live post's title links to the public blog when `NIWA_BLOG_PUBLIC_URL` is set:
 
 Only your own pages show them. The public garden's Stream, Gemini, Gopher and the feed never show anything from the blog.
 
+## Links between the garden and the blog
+
+Niwa also shows where your notes and your posts link each other, on your own pages:
+
+- **Cited in the Blog**, on a note's page next to Linked From: the live posts that link the note. A post links a note when it has a link to the note's public garden page (`NIWA_GARDEN_URL` plus `/n/<note>`) or its Kura page (`NIWA_KURA_URL` plus `/n/<note>`), or a `[[wikilink]]` that finds the note the way the garden's own wikilinks do. Each post's title links as it does in the Stream.
+- **Linked from the garden**, on a post's row on the Blog tab: the published notes that link the post. A note links a post when it has a link that starts with `NIWA_BLOG_PUBLIC_URL` or `NIWA_BLOG_PREVIEW_URL` and goes on with the post's `/blog/YYYY/<slug>/`. Each note's title links to its page on the desk.
+
+Niwa works these out from what it already has, the blog clone's `main` and `publish` and the garden's notes, and again when either changes. It fetches nothing more for them and writes nothing.
+
+The public garden's note pages don't show them. Showing them to visitors is a choice you can make later.
+
 ## Publish a draft
 
 Give Niwa a second deploy key, one that may push to the blog, in `NIWA_BLOG_WRITE_KEY_FILE` ([settings](settings.md#your-blog)), and each draft on the Blog tab gets a Publish button. Ready, held, unpublishing and live posts don't.

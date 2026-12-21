@@ -470,7 +470,7 @@ BLOG_CARDS_SET = os.environ.get("NIWA_BLOG_PUBLISH_STATE_URL", "").strip()
 # token) because that is a secret-safety rule, not a link: running anyway would put the secret in git's argv and the
 # clone's config.
 # NIWA_BLOG_PUBLIC_URL, the public blog's address, is read the same way: it only adds links to the owner's pages (the
-# Stream's blog entries), so a bad one turns those links off (BLOG_PUBLIC_ERROR) and Niwa starts.
+# Stream's blog entries, "Cited in the Blog"), so a bad one turns those links off (BLOG_PUBLIC_ERROR) and Niwa starts.
 BLOG_PREVIEW_SET = bool(os.environ.get("NIWA_BLOG_PREVIEW_URL", "").strip())
 BLOG_PUBLIC_SET = bool(os.environ.get("NIWA_BLOG_PUBLIC_URL", "").strip())
 BLOG_PREVIEW, BLOG_PREVIEW_ERROR = "", ""
@@ -510,6 +510,16 @@ if blog is not None:
         cards_url, BLOG_CARDS_ERROR = "", str(exc)
     blog_cards = blogcards.PublishState(cards_url) if cards_url else None
 shell.BLOG = blog is not None
+# The links between the garden and the blog (blogrefs.py), worked out from what Niwa already read, for the owner's pages.
+blog_cross = blogrefs.CrossLinks()
+
+
+def blog_refs():
+    """The cross-links for the blog and the garden as they are now, or None with the blog off. Read at each call, so
+    the settings it uses are the current ones."""
+    if blog is None:
+        return None
+    return blog_cross.refresh(blog, garden, GARDEN_URL, shell.KURA_URL, BLOG_PUBLIC, BLOG_PREVIEW)
 
 
 def blog_post_link(post):
@@ -952,7 +962,9 @@ def make_handler(listener):
                     self.send_json(200, garden.preview(n))
                 elif n:         # Archive/ and an unpublished note (the owner's preview) never stay on a device
                     private = n.rel.startswith(NO_STORE_DIRS) or not n.published
-                    self.send(200, gmodern.note(ctx, base, garden, n, cards),
+                    refs = blog_refs()        # the owner's page: the live posts that cite it (never the public garden)
+                    cited = [(p.title, blog_post_link(p)) for p in refs.cited(n.rel)] if refs else ()
+                    self.send(200, gmodern.note(ctx, base, garden, n, cards, cited=cited),
                               headers=[("Cache-Control", "no-store")] if private else ())
                 else:
                     self.send(404, shell.not_found(ctx, gpath))
@@ -973,7 +985,7 @@ def make_handler(listener):
                 self.send(200, gmodern.blog_page(ctx, base, blog, BLOG_PREVIEW, garden.deny, blog_links,
                                                     BLOG_PREVIEW_ERROR, publish=blog_publisher is not None,
                                                     cards=blog_cards.cards if blog_cards is not None else None,
-                                                    public_error=BLOG_PUBLIC_ERROR),
+                                                    linked=blog_refs().linked, public_error=BLOG_PUBLIC_ERROR),
                           headers=[NO_STORE])
             elif gpath.startswith("/a/"):
                 full = garden.asset_path(gpath[3:])

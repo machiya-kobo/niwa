@@ -2968,6 +2968,8 @@ class PublicGardenTest(unittest.TestCase):
                        "Also [the live page](https://live.example/y).\n"),
             write_note("Notes/Secret plan.md", "---\ntitle: Secret plan\n---\nNot for anyone. ![[secret.png]]\n"),
             write_note("Notes/Held.md", "---\ntitle: Held note\npublish: true\n---\nThe box is at 192.168.1.20.\n"),
+            # the demo blog's live "Choosing washi" cites it with a [[wikilink]]: "Cited in the Blog", the owner's only
+            write_note("Notes/Glue and paste.md", "---\ntitle: Glue and paste\npublish: true\n---\nWheat paste.\n"),
         ]
         os.makedirs(os.path.join(root, "Private"), exist_ok=True)
         self.made.append(write_note("Private/Diary.md", "---\ntitle: Diary\npublish: true\n---\nDear diary.\n"))
@@ -3102,6 +3104,9 @@ class PublicGardenTest(unittest.TestCase):
         _, blog = req("/blog")
         for want in self.BLOG[:8] + ('href="/blog" class="here"', "blog.sentinel.example/preview/blog/2026/washi-glue/"):
             self.assertIn(want, blog)
+        _, cited = req("/n/Notes/Glue%20and%20paste")
+        self.assertIn('Cited in the Blog</h3><ul class="garden-list plain blogcited"><li><a href="https://blog.sentinel.'
+                      'example/public/blog/2026/choosing-washi/">Choosing washi</a></li></ul>', cited)
         _, owner_stream = req("/stream")          # the blog's entries, which the public /stream and gemini/gopher never show
         for want in ("posted to the blog", "Choosing washi", "blog.sentinel.example/public/blog/2026/choosing-washi/",
                      "waiting for approval", "Washi glue", "blog.sentinel.example/preview/blog/2026/washi-glue/"):
@@ -3111,6 +3116,7 @@ class PublicGardenTest(unittest.TestCase):
         owner = (("Tailscale-User-Login", "owner@test"), ("Cookie", "theme=night; machiya_session=x"),
                  ("Authorization", "Bearer mch_x"), ("Remote-User", "owner"))
         for path in ("/", "/?type=project", "/n/Notes/Public%20lantern", "/n/Notes/Public%20lantern?preview=1",
+                     "/n/Notes/Glue%20and%20paste", "/n/Notes/Glue%20and%20paste?preview=1",
                      "/n/MOC/Crafts", "/t/topic/retro", "/tags", "/stream", "/search?q=lantern", "/search?q=secret",
                      "/search?q=washi", "/feed.xml", "/robots.txt", "/nowhere", "/blog", "/blog/2026/washi-glue/"):
             for headers in ((), owner):           # an identity header or cookie changes nothing here
@@ -3120,8 +3126,11 @@ class PublicGardenTest(unittest.TestCase):
                 for bad in self.SENTINELS + self.BLOG + ("Secret plan", "Held note", "192.168", "Diary", 'method="post"', "/queue",
                                              "/settings", "Tend", "synced", "/sw.js", "manifest", "evil.example",
                                              "Publish with", "Publish to garden", "Unpublish", "Preview", 'class="found',
-                                             "posted to the blog", "waiting for approval", "ev-blog"):
+                                             "posted to the blog", "waiting for approval", "ev-blog",
+                                             "Cited in the Blog", "blogcited", "Linked from the garden"):
                     self.assertNotIn(bad, body, (path, bad))
+        status, _, body = self.get("/n/Notes/Glue%20and%20paste")                 # the cited note is public, its citation not
+        self.assertEqual((status, "Wheat paste." in body), (200, True))
         _, hdrs, body = self.get("/n/Notes/Public%20lantern")
         self.assertIn("Public lantern", body)
         self.assertIn('href="https://web.archive.org/web/2026/https://dead.example/x"', body)   # Wayback, never Nogon
@@ -3158,9 +3167,11 @@ class PublicGardenTest(unittest.TestCase):
 
     def test_gemini_and_gopher_carry_nothing_of_the_blog(self):
         for sel in ("", "/", "/tags", "/stream", "/t/topic/retro", "/n/Notes/Public%20lantern", "/n/MOC/Crafts", "/random",
+                    "/n/Notes/Glue%20and%20paste",
                     "/blog", "/blog/2026/washi-glue/", "/n/_drafts/Night%20market", "/a/_drafts/x.png"):
             for proto, text in (("gemini", SweepFixesTest.gemini(sel or "/")), ("gopher", SweepFixesTest.gopher(sel))):
-                for bad in self.SENTINELS + self.BLOG + ("/blog", "posted to the blog", "waiting for approval", "blog post"):
+                for bad in self.SENTINELS + self.BLOG + ("/blog", "posted to the blog", "waiting for approval", "blog post",
+                                                         "Cited in the Blog"):
                     self.assertNotIn(bad, text, (proto, sel, bad))
 
     def test_the_header_keeps_the_markup_machiya_css_lays_out_as_one_row(self):
@@ -4990,3 +5001,141 @@ class BlogPublicUrlTest(unittest.TestCase):
                       'because it must start with http:// or https://. Fix it and restart Niwa.</p>', body)
         with mock.patch.object(niwa, "blog", b), mock.patch.object(niwa.shell, "BLOG", True):
             self.assertNotIn("NIWA_BLOG_PUBLIC_URL", req("/blog")[1])
+
+
+class BlogCrossLinksTest(unittest.TestCase):
+    """0.24.0: read-only links between garden notes and blog posts, on the owner's pages only (blogrefs.py). A live post
+    that links a note's public page, its Kura page or [[it]] shows on the note's page as "Cited in the Blog"; a
+    published note that links a post's public or preview address shows on the post's Blog tab row as "Linked from the
+    garden". PublicGardenTest checks that the public garden, Gemini and Gopher show none of it."""
+
+    @classmethod
+    def setUpClass(cls):
+        import blog
+        cls.dir = tempfile.mkdtemp(dir=TMP)
+        _, url = demo_blog(cls.dir)
+        cls.blog = blog.BlogRepo(url, os.path.join(cls.dir, "clone.git"))
+        assert cls.blog.sync(), cls.blog.error
+        _, url = small_blog(os.path.join(cls.dir, "small"), {
+            "_posts/2026/2026-12-01-kura-notes.md":
+                b"---\ntitle: Kura notes\n---\n\nSee https://kura.example/n/Notes/Kura%20only/?view=full#top, and "
+                b"[the garden](https://garden.example.com/n/Notes/Nowhere).\n",
+            "_posts/2026/2026-12-02-not-yet.md":
+                b"---\ntitle: Not yet\npublished: false\n---\n\nSee https://garden.example.com/n/Notes/Washi%20paper.\n",
+            "_drafts/A draft.md": b"---\ntitle: A draft\n---\n\nAbout [[Glue and paste]].\n",
+        })
+        cls.small = blog.BlogRepo(url, os.path.join(cls.dir, "small-clone.git"))
+        assert cls.small.sync(), cls.small.error
+
+    def setUp(self):
+        self.made = [
+            write_note("Notes/Washi paper.md", "---\ntitle: Washi paper\npublish: true\n---\nKozo, gampi, mitsumata.\n"),
+            write_note("Notes/Glue and paste.md", "---\ntitle: Glue and paste\npublish: true\n---\nWheat paste.\n"),
+            write_note("Notes/Kura only.md", "---\ntitle: Kura only\n---\nNot in the garden.\n"),
+            write_note("Notes/Lantern log.md", "---\ntitle: Lantern log\npublish: true\n---\nI wrote it up: "
+                       "https://blog.example.com/blog/2026/choosing-washi/ and the glue at "
+                       "[the preview](https://preview.example/blog/2026/washi-glue?draft=1).\n"),
+            write_note("Notes/Draft log.md", "---\ntitle: Draft log\n---\nhttps://blog.example.com/blog/2025/a-trip-to-kyoto/\n"),
+            write_note("Notes/Elsewhere.md", "---\ntitle: Elsewhere\npublish: true\n---\n"
+                       "https://other.example/blog/2025/a-trip-to-kyoto/ and https://blog.example.com/blog/2026/no-such-post/\n"),
+        ]
+        self.patches = [mock.patch.object(niwa, "blog", self.blog), mock.patch.object(niwa.shell, "BLOG", True),
+                        mock.patch.object(niwa, "BLOG_PREVIEW", "https://preview.example"),
+                        mock.patch.object(niwa, "BLOG_PUBLIC", "https://blog.example.com"),
+                        mock.patch.object(niwa, "GARDEN_URL", "https://garden.example.com"),
+                        mock.patch.object(niwa.shell, "KURA_URL", "https://kura.example")]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        for path in self.made:
+            os.remove(path)
+        niwa.garden.revision += "x"
+
+    def cited(self, slug):
+        body = req("/n/" + urllib.parse.quote(slug))[1]
+        if "Cited in the Blog" not in body:
+            return None
+        sec = body[body.index("Cited in the Blog"):]
+        return sec[:sec.index("</section>")]
+
+    def row(self, body, title):
+        start = body.index('<span class="title">%s</span>' % title)
+        return body[start:body.index("</li>", start)]
+
+    def test_a_live_post_that_links_a_notes_public_page_or_wikilinks_it(self):
+        for slug in ("Notes/Washi paper", "Notes/Glue and paste"):
+            self.assertEqual(self.cited(slug), 'Cited in the Blog</h3><ul class="garden-list plain blogcited"><li>'
+                             '<a href="https://blog.example.com/blog/2026/choosing-washi/">Choosing washi</a></li></ul>', slug)
+        self.assertIsNone(self.cited("Notes/Lantern log"))                       # not cited: no section
+        with mock.patch.object(niwa, "BLOG_PUBLIC", ""):                          # the link falls back to the preview
+            self.assertIn('<a href="https://preview.example/blog/2026/choosing-washi/">Choosing washi</a>',
+                          self.cited("Notes/Washi paper"))
+        with mock.patch.object(niwa, "BLOG_PUBLIC", ""), mock.patch.object(niwa, "BLOG_PREVIEW", ""):
+            self.assertIn("<li>Choosing washi</li>", self.cited("Notes/Washi paper"))   # neither: the title alone
+        with mock.patch.object(niwa, "GARDEN_URL", ""):                           # unset: only the wikilink counts
+            self.assertIsNone(self.cited("Notes/Washi paper"))
+            self.assertIsNotNone(self.cited("Notes/Glue and paste"))
+        body = req("/n/Notes/Washi%20paper")[1]
+        self.assertLess(body.index("Cited in the Blog"), body.index("</main>"))
+
+    def test_kura_links_drafts_held_posts_and_unknown_notes(self):
+        with mock.patch.object(niwa, "blog", self.small):
+            self.assertIn('<li><a href="https://blog.example.com/blog/2026/kura-notes/">Kura notes</a></li>',
+                          self.cited("Notes/Kura only"))                        # a Kura link, its query and # dropped
+            self.assertIsNone(self.cited("Notes/Washi paper"))                  # a held post doesn't cite
+            self.assertIsNone(self.cited("Notes/Glue and paste"))              # nor does a draft
+            refs = niwa.blog_refs()
+            self.assertEqual(sorted(refs._cited), ["Notes/Kura only.md"])        # Notes/Nowhere isn't a note
+            with mock.patch.object(niwa.shell, "KURA_URL", ""):
+                self.assertIsNone(self.cited("Notes/Kura only"))
+
+    def test_a_published_note_that_links_a_post_shows_on_its_row(self):
+        body = req("/blog")[1]
+        self.assertIn('<p class="bstate blinked">Linked from the garden: <a class="thing is-garden" '
+                      'href="/n/Notes/Lantern%20log">Lantern log</a></p>', self.row(body, "Choosing washi"))
+        self.assertIn('Linked from the garden: <a class="thing is-garden" href="/n/Notes/Lantern%20log">Lantern log</a>',
+                      self.row(body, "Washi glue"))                             # the preview address, no trailing /
+        self.assertNotIn("Linked from the garden", self.row(body, "A trip to Kyoto"))   # an unpublished note, another host
+        self.assertEqual(body.count("Linked from the garden"), 2)
+        with mock.patch.object(niwa, "BLOG_PUBLIC", ""):
+            body = req("/blog")[1]
+        self.assertNotIn("Linked from the garden", self.row(body, "Choosing washi"))
+        self.assertIn("Linked from the garden", self.row(body, "Washi glue"))
+
+    def test_refreshed_when_the_garden_or_the_blog_changes_and_kept_otherwise(self):
+        import blogrefs
+        calls = []
+        real = blogrefs.CrossLinks.citations
+        with mock.patch.object(blogrefs.CrossLinks, "citations",
+                               staticmethod(lambda *a: calls.append(1) or real(*a))):
+            req("/n/Notes/Washi%20paper")
+            req("/blog")
+            self.assertEqual(len(calls), 1)                                       # one state: worked out once
+            self.made.append(write_note("Notes/Second log.md", "---\ntitle: Second log\npublish: true\n---\n"
+                                        "https://blog.example.com/blog/2026/choosing-washi/\n"))
+            self.assertIn("Second log", self.row(req("/blog")[1], "Choosing washi"))
+            self.assertEqual(len(calls), 2)
+            with mock.patch.dict(self.blog.heads, {"main": self.blog.heads["main"] + "x"}), \
+                    mock.patch.object(self.blog, "posts", return_value=[]):
+                self.assertIsNone(self.cited("Notes/Washi paper"))             # a new blog head: worked out again
+            self.assertEqual(len(calls), 3)
+
+    def test_a_blog_that_cant_be_read_leaves_the_note_page_as_it_was(self):
+        import blog
+        with mock.patch.dict(self.blog.heads, {"main": self.blog.heads["main"] + "y"}), \
+                mock.patch.object(self.blog, "posts", side_effect=blog.BlogError("git ls-tree failed")), \
+                mock.patch.object(sys, "stdout", io.StringIO()):
+            status, body = req("/n/Notes/Washi%20paper")
+        self.assertEqual(status, 200)
+        self.assertNotIn("Cited in the Blog", body)
+        with mock.patch.object(niwa, "blog", None), mock.patch.object(niwa.shell, "BLOG", False):
+            self.assertNotIn("Cited in the Blog", req("/n/Notes/Washi%20paper")[1])     # the blog off: nothing
+
+    def test_it_writes_nothing(self):
+        before = (git(niwa.garden.repo, "status", "--porcelain"), git(self.blog.path, "for-each-ref"))
+        for path in ("/n/Notes/Washi%20paper", "/blog", "/stream"):
+            self.assertEqual(req(path)[0], 200)
+        self.assertEqual((git(niwa.garden.repo, "status", "--porcelain"), git(self.blog.path, "for-each-ref")), before)

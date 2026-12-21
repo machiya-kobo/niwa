@@ -119,7 +119,9 @@ def meta_form(base, n, g):
             '<button type="submit" class="quiet">Save</button></form>' % (base, e(n.rel), opts))
 
 
-def note(ctx, base, g, n, cards, checks=None):
+def note(ctx, base, g, n, cards, checks=None, cited=()):
+    """A note's page. cited: [(post title, its link or "")] for the live blog posts that link it (blogrefs.py), from
+    the owner's route only; the public garden never shows them."""
     card = cards.get(n.rel)
     tags = " ".join('<a class="tag" href="%s/t/%s">%s</a>' % (base, quote(t), e(t)) for t in n.tags
                     if t.startswith(("topic/", "area/")) and t != "area/projects")
@@ -166,6 +168,9 @@ def note(ctx, base, g, n, cards, checks=None):
     if linked:
         rel_links.append(section("Linked From", "", '<ul class="garden-list plain">%s</ul>' % "".join(
             '<li>%s</li>' % glink(base, x) for x in linked)))
+    if cited and not public:
+        rel_links.append(section("Cited in the Blog", "", '<ul class="garden-list plain blogcited">%s</ul>' % "".join(
+            '<li>%s</li>' % (('<a href="%s">%s</a>' % (e(url), e(title))) if url else e(title)) for title, url in cited)))
     near = g.nearby(n)
     if near:
         rel_links.append(section("Nearby", "", '<ul class="garden-list plain">%s</ul>' % "".join(
@@ -647,7 +652,14 @@ def blog_publish_form(base, post, confirm=False, label="Publish"):
                label))
 
 
-def blog_row(post, line, preview, found, live, base="", publish=False, card=None):
+def blog_linked(base, notes):
+    """A row's "Linked from the garden" line: the published notes that link the post, each to its owner page."""
+    if not notes:
+        return ""
+    return '<p class="bstate blinked">Linked from the garden: %s</p>' % ", ".join(glink(base, n) for n in notes)
+
+
+def blog_row(post, line, preview, found, live, base="", publish=False, card=None, linked=()):
     title = e(post.title)
     link = (preview + post.url) if preview else ""
     chips = ['<time datetime="%s">%s</time>' % (e(post.date), e(post.date))]
@@ -662,16 +674,18 @@ def blog_row(post, line, preview, found, live, base="", publish=False, card=None
         acts += blog_publish_form(base, post)
     return ('<li class="card qrow blogrow"><div class="qmain"><span class="title">%s</span>%s<div class="meta">%s</div>%s%s</div>'
             '%s</li>' % (title, ('<p class="snippet">%s</p>' % e(post.description)) if post.description else "",
-                         "".join(chips), ('<p class="bstate">%s</p>' % line) if line else "", details,
+                         "".join(chips), (('<p class="bstate">%s</p>' % line) if line else "") + blog_linked(base, linked),
+                         details,
                          ('<div class="qacts">%s</div>' % acts) if acts else ""))
 
 
 def blog_page(ctx, base, blog, preview="", deny=None, links=None, preview_error="", publish=False, cards=None,
-              public_error=""):
+              linked=None, public_error=""):
     """/blog: the blog's drafts and posts by state (Machiya's docs/contracts/blog.md), each with its findings and a
     preview link, and with publish (the write key) a Publish button on each draft. The page itself writes nothing.
     preview_error: why NIWA_BLOG_PREVIEW_URL was ignored. cards: the publish-card states, {path: card}, as last
-    fetched (never fetched here). public_error: why NIWA_BLOG_PUBLIC_URL was ignored."""
+    fetched (never fetched here). linked: callable(post path) -> the published notes that link it (blogrefs.py).
+    public_error: why NIWA_BLOG_PUBLIC_URL was ignored."""
     listed = blog.listed()
     intro = ("Your blog&rsquo;s drafts and posts, from its <code>main</code> and <code>publish</code> branches. "
              + ("Publish on a draft sets it to <code>published: true</code> on <code>main</code>. Niwa changes "
@@ -693,7 +707,7 @@ def blog_page(ctx, base, blog, preview="", deny=None, links=None, preview_error=
         shown += len(posts)
         live = state == "live"
         rows = "".join(blog_row(p, line, preview, blog_mod.findings(p, deny, links), live, base, publish,
-                                (cards or {}).get(p.path)) for p in posts)
+                                (cards or {}).get(p.path), linked(p.path) if linked else ()) for p in posts)
         more = ' <span class="seclink">the %d most recent</span>' % blog_mod.LIVE_ROWS if live and len(posts) >= blog_mod.LIVE_ROWS else ""
         parts.append(section('%s <span class="chip">%d</span>%s' % (heading, len(posts), more), "",
                              '<ul class="cards qlist">%s</ul>' % rows, "blog-" + state))
