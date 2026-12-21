@@ -3,6 +3,18 @@
 Niwa follows [SemVer](https://semver.org). Before 1.0, a new feature, a changed default or setting, or a changed API
 field is a minor bump, and a fix or wording change is a patch. Settings are listed in the README.
 
+## 0.26.0
+
+The second half of the security review: images, and what happens when something goes wrong. Nothing to set. The scan finds more than it did, so a note may be held back for an address or a token it missed before.
+
+- **Promote to post copies only the picture.** The place, camera and time a phone writes into a photo stay in your vault, and so do comments, thumbnails and a motion clip after the picture. The pixels, the colors and which way up it is don't change. An SVG keeps its drawing and loses metadata, scripts and its editor's data, and the check reads its text. Niwa refuses an image it can't read to its end ([Promote](https://github.com/machiya-kobo/niwa/blob/main/docs/blog.md#promote-a-note-to-a-post)).
+- **An Unpublish stays done.** When a change made elsewhere at the same time undoes it, or the note was moved, Niwa unpublishes it again before anyone sees it. When it can't, your desk and the note's page say the note is still public, and why.
+- **The scan knows more:** tokens from Anthropic, GitLab, more of GitHub, OpenAI and Slack, Machiya's own, JWTs, and addresses in 172.16/12 and 169.254/16. A value split by bold, `&#46;` or a character of no width counts too. Two new warnings: a web address on a local network (`local-name`) and 40 lowercase hex digits (`long-hex`), in `niwa check` as well.
+- **Promote also refuses** an image over 20 MB, two images whose names differ only by case, and a title too long for a file name.
+- **Linked From and Nearby** leave out a link inside a comment.
+- **Odd input gets an answer:** a JSON body that isn't an object gets a 400, and a malformed line in an events file is skipped. Both used to break the page.
+- **Git:** the push to the blog reads no `~/.gitconfig` or system git config, and the vault's first clone checks out a symlink as a plain file, as later pulls did.
+
 ## 0.25.1
 
 Fixes from a security review of what Niwa publishes and writes. Nothing to set. Three things you may notice: a note you published "anyway" is held back until you accept it once more, a few notes may be held for a new reason (their page says which line), and with the Nogon sign-in a token can't publish any more.
