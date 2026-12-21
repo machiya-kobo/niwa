@@ -2027,10 +2027,11 @@ class IdentityTest(unittest.TestCase):
         niwa.IDENTITY.resolve = lambda headers, client="": identity.Result(
             identity.Principal("owner", "person", owner=True, via="token:abc"))
         self.addCleanup(delattr, niwa.IDENTITY, "resolve")
-        for extra, name in (({}, "api"), ({"X-Agent": "laptop"}, "laptop")):
+        for extra, name in (({}, "api"), ({"X-Agent": " Web"}, "api"), ({"X-Agent": "laptop"}, "laptop")):
+            st, _, body = as_("/api/suggest", self.origin(extra), json_body={"path": "Notes/Identity.md"})
+            self.assertEqual((st, last_event()["type"], last_event()["agent"]), (201, "suggest", name), body)
             st, _, body = as_("/dismiss", self.origin(extra), {"rel": "Notes/Identity.md"})
-            self.assertEqual(st, 302, body)
-            self.assertEqual(last_event()["agent"], name)
+            self.assertEqual((st, last_event()["type"], last_event()["agent"]), (302, "unsuggest", name), body)
 
     def test_a_reader_only_reads(self):
         self.assertEqual(as_("/stream", self.READER)[0], 200)
