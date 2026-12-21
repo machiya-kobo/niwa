@@ -1,10 +1,14 @@
-"""Publish: Niwa's one write to the blog (Machiya's docs/contracts/blog.md, "What Niwa may write").
+"""Niwa's two writes to the blog (Machiya's docs/contracts/blog.md, "What Niwa may write"), both on an explicit press
+by the owner, with NIWA_BLOG_WRITE_KEY_FILE set:
 
-With NIWA_BLOG_WRITE_KEY_FILE set, the owner's Publish on a draft sets that draft's `published` to `true` and nothing
-else: its `published` line changed in place, or `published: true` added as the front matter's last line. The body and
-every other byte stay as they were, line endings included. It is one commit on the blog's main, on top of the author's
-latest, pushed to refs/heads/main and nowhere else, never forced. The blog's prepare step, its publish approval and its
-release step do the rest; Niwa runs none of them.
+  Publish, on a draft: that draft's `published` set to `true` and nothing else: its `published` line changed in place,
+  or `published: true` added as the front matter's last line. The body and every other byte stay as they were, line
+  endings included.
+  Promote to post, on a garden note: a new draft and the images it embeds (blogpromote.py builds them), added and
+  nothing else: Niwa refuses when any of the paths is already on main, so no file is ever changed or removed.
+
+Each is one commit on the blog's main, on top of the author's latest, pushed to refs/heads/main and nowhere else, never
+forced. The blog's prepare step, its publish approval and its release step do the rest; Niwa runs none of them.
 
 Small and auditable by construction:
   - every git call goes through Publisher.git, which runs only the verbs in WRITE_GIT, with the write key as its own
@@ -152,14 +156,16 @@ class Publisher:
         os.makedirs(os.path.join(work, "objects"))
         return work
 
-    def commit(self, work, head, path, mode, data):
-        """One commit on `head` with the file at `path` replaced by `data`, built in work's index and objects."""
+    def commit(self, work, head, files, message, add=False):
+        """One commit on `head` with each (path, mode, data) of `files` written, built in work's index and objects.
+        add=False replaces files main has (Publish); add=True only adds new ones (Promote), and git refuses a path
+        that is there already, or that a file stands in the way of (no --replace)."""
         self.git(work, "read-tree", head)
-        blob = self.git(work, "hash-object", "-w", "--no-filters", "--stdin", input=data).stdout.decode().strip()
-        self.git(work, "update-index", "--cacheinfo", "%s,%s,%s" % (mode, blob, path))
+        for path, mode, data in files:
+            blob = self.git(work, "hash-object", "-w", "--no-filters", "--stdin", input=data).stdout.decode().strip()
+            self.git(work, "update-index", *(("--add",) if add else ()), "--cacheinfo", "%s,%s,%s" % (mode, blob, path))
         tree = self.git(work, "write-tree").stdout.decode().strip()
-        sha = self.git(work, "commit-tree", "--no-gpg-sign", "-p", head, "-m", "niwa: publish %s" % path,
-                       tree).stdout.decode().strip()
+        sha = self.git(work, "commit-tree", "--no-gpg-sign", "-p", head, "-m", message, tree).stdout.decode().strip()
         if not SHA.match(sha):
             raise blog_mod.BlogError("git commit-tree gave no commit")
         return sha
@@ -197,7 +203,7 @@ class Publisher:
                 work = ""
                 try:
                     work = self.workdir()
-                    sha = self.commit(work, head, path, mode, new)
+                    sha = self.commit(work, head, [(path, mode, new)], "niwa: publish %s" % path)
                     result = self.push(work, sha)
                 except (blog_mod.BlogError, OSError, subprocess.SubprocessError) as err:
                     print("niwa: blog: publish %s failed: %s" % (path, str(err)[:200]), flush=True)
@@ -210,5 +216,62 @@ class Publisher:
                     self.blog.sync()            # the Blog tab shows it as ready at once
                     return sha
                 if not self.blog.sync():        # raced: fetch the new main and read the draft again
+                    raise Refused(503, "Niwa couldn't fetch the blog: %s" % self.blog.error)
+            raise Refused(409, "the blog's main kept moving; try again in a moment")
+
+    # -- one promote -----------------------------------------------------------------------------------------------
+
+    def check_new(self, draft, digest):
+        """A built draft (blogpromote.Draft) checked against main as the read clone has it now: refuses when the scan
+        found an error, when it isn't what the page showed (`digest`: the note or the blog changed since), or when
+        any of its paths is on main already. Reads only, no fetch."""
+        head = self.blog.heads.get(blog_mod.MAIN)
+        if not head:
+            raise Refused(503, "Niwa hasn't fetched the blog yet")
+        errors = [f for f in draft.found if f[1] == "error"]
+        if errors:
+            raise Refused(422, "the check found %d error%s" % (len(errors), "" if len(errors) == 1 else "s"),
+                          draft.found)
+        if digest is not None and draft.digest != digest:
+            raise Refused(409, "the note or the blog changed since the page was drawn", draft.found)
+        taken = self.blog.taken(head, [path for path, _ in draft.files])
+        if taken:
+            raise Refused(409, "the blog already has %s" % ", ".join(taken), draft.found)
+        return head
+
+    def promote(self, build, digest):
+        """Add the draft that build() makes (blogpromote.Draft: its files, its findings and their digest) to main as
+        one commit that only adds files, and push it: (the new commit's sha, the Draft it wrote). build() runs again
+        after each fetch, so the draft always matches the main it goes on; Refused (nothing written) when it no longer
+        matches the page (`digest`), when the scan finds an error, when any path is on main already (a draft or image
+        added in a race included), or when main keeps moving. One log line per promote, never a key path."""
+        import shutil
+        with self.lock:
+            if not self.blog.sync():
+                raise Refused(503, "Niwa couldn't fetch the blog: %s" % self.blog.error)
+            for _ in range(RETRIES + 1):
+                try:
+                    draft = build()
+                    head = self.check_new(draft, digest)
+                except blog_mod.BlogError as err:
+                    raise Refused(502, "Niwa couldn't read the blog: %s" % str(err)[:200]) from None
+                work = ""
+                try:
+                    work = self.workdir()
+                    sha = self.commit(work, head, [(path, "100644", data) for path, data in draft.files],
+                                      "niwa: new draft %s" % draft.path, add=True)
+                    result = self.push(work, sha)
+                except (blog_mod.BlogError, OSError, subprocess.SubprocessError) as err:
+                    print("niwa: blog: promote to %s failed: %s" % (draft.path, str(err)[:200]), flush=True)
+                    raise Refused(502, "the push to the blog failed: %s" % str(err)[:200]) from None
+                finally:
+                    if work:
+                        shutil.rmtree(work, ignore_errors=True)
+                if result == "ok":
+                    print("niwa: blog: added %s as %s on main" % (", ".join(p for p, _ in draft.files), sha),
+                          flush=True)
+                    self.blog.sync()            # the Blog tab and the note's page show the draft at once
+                    return sha, draft
+                if not self.blog.sync():        # raced: fetch the new main, build and check the draft again
                     raise Refused(503, "Niwa couldn't fetch the blog: %s" % self.blog.error)
             raise Refused(409, "the blog's main kept moving; try again in a moment")

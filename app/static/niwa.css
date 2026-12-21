@@ -184,6 +184,12 @@ ul.checklist .how { display: block; margin-top: 2px; color: var(--menu-muted, va
 .blogrow .findings ul { margin: 4px 0 0; padding-left: 18px; }
 .blogrow .findings .url { overflow-wrap: anywhere; color: var(--menu-muted, var(--muted)); }
 .blogerr { color: var(--red); }
+.blogrow .bfiles { margin: 6px 0; padding-left: 18px; font-size: var(--fs-s); overflow-wrap: anywhere; }
+.blogrow .bdraft { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; counter-reset: line; }
+.blogrow .bdraft code { display: block; padding: 12px; }
+.blogrow .bdraft span { display: block; padding-left: 4ch; text-indent: -4ch; }
+.blogrow .bdraft span::before { counter-increment: line; content: counter(line); display: inline-block; width: 3ch;
+  margin-right: 1ch; text-align: right; text-indent: 0; user-select: none; }
 
 /* ---- phones -------------------------------------------------------------------------------------------------- */
 @media (max-width: 760px) {

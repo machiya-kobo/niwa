@@ -36,6 +36,7 @@ ENV_FILE = envfile.load_for("niwa")
 
 import blog as blog_mod  # noqa: E402
 import blogcards  # noqa: E402
+import blogpromote  # noqa: E402
 import blogpublish  # noqa: E402
 import blogrefs  # noqa: E402
 import feed  # noqa: E402
@@ -489,6 +490,8 @@ if BLOG_URL:
                                enabled=False)
 else:
     blog, blog_links = None, None
+# The owner's two writes to the blog, Publish on a draft and Promote to post on a note: with the write key only.
+BLOG_WRITES = ("/blog/publish", "/blog/promote")
 # Publish is on only with the blog on and a write key Niwa can read; a key it can't read leaves it off (the start line
 # says so, never the path) rather than stopping the garden.
 BLOG_PUBLISH_ERROR = ""
@@ -527,6 +530,38 @@ def blog_post_link(post):
     return blogrefs.post_link(post, BLOG_PUBLIC, BLOG_PREVIEW)
 
 
+def blog_promotion(n):
+    """The blog lines of a note's owner page (gmodern.promote_block), or None with the blog off: where the draft that
+    Promote made of it went (state.promoted, followed through the blog clone's history: blog.BlogRepo.follow), and
+    whether the Promote to post button shows (the write key, a published note, no draft or post made of it yet)."""
+    if blog is None:
+        return None
+    info = {"draft": None, "post": None}
+    rec = state.promoted(n.slug)
+    where = None
+    if rec:
+        try:
+            where = blog.follow(rec["sha"], rec["draft"])
+        except (blog_mod.BlogError, OSError, subprocess.SubprocessError) as err:
+            print("niwa: blog: %s" % str(err)[:200], flush=True)
+    if where:
+        posts = {p.path: p for p in blogrefs.posts_of(blog)}
+        post = posts.get(where[1])
+        if where[0] == "draft":
+            info["draft"] = (post.title if post else rec["draft"], "/blog#blog-%s" % (post.state if post else "draft"))
+        elif post is not None:
+            info["post"] = (post.title, blog_post_link(post))
+        else:               # renamed or removed since: its title as prepare's commit had it, and no link
+            try:
+                text = blog.git("cat-file", "blob", "%s:%s" % (where[2], where[1])).decode("utf-8", "replace")
+            except blog_mod.BlogError:
+                text = ""
+            was = blog_mod.classify(where[1], text, False)
+            info["post"] = (was.title if was else where[1].rsplit("/", 1)[-1], "")
+    info["can"] = blog_publisher is not None and n.published and not (info["draft"] or info["post"])
+    return info
+
+
 def blog_start_line():
     """The blog's line at start: where it is cloned and whether previews are on (and why not, never the value), or the
     note that its other settings need NIWA_BLOG_REPO_URL; None when nothing of the blog is set."""
@@ -536,8 +571,8 @@ def blog_start_line():
         ssh = (" with its own key" + (" and known hosts %s" % BLOG_KNOWN_HOSTS if BLOG_KNOWN_HOSTS else "")) if BLOG_KEY \
             else ("; NIWA_BLOG_SSH_KNOWN_HOSTS is used only with NIWA_BLOG_SSH_KEY_FILE or NIWA_BLOG_WRITE_KEY_FILE"
                   if BLOG_KNOWN_HOSTS and not BLOG_WRITE_KEY else "")
-        mode = "Publish on drafts with its own write key" if blog_publisher is not None else \
-            "read only (Publish off: %s)" % BLOG_PUBLISH_ERROR if BLOG_PUBLISH_ERROR else "read only"
+        mode = "Publish on drafts and Promote to post with its own write key" if blog_publisher is not None else \
+            "read only (Publish and Promote off: %s)" % BLOG_PUBLISH_ERROR if BLOG_PUBLISH_ERROR else "read only"
         cards = blog_cards.url if blog_cards is not None else \
             "off: NIWA_BLOG_PUBLISH_STATE_URL ignored, %s" % BLOG_CARDS_ERROR if BLOG_CARDS_ERROR else "off"
         public = BLOG_PUBLIC or ("off: NIWA_BLOG_PUBLIC_URL ignored, %s" % BLOG_PUBLIC_ERROR if BLOG_PUBLIC_ERROR
@@ -964,7 +999,7 @@ def make_handler(listener):
                     private = n.rel.startswith(NO_STORE_DIRS) or not n.published
                     refs = blog_refs()        # the owner's page: the live posts that cite it (never the public garden)
                     cited = [(p.title, blog_post_link(p)) for p in refs.cited(n.rel)] if refs else ()
-                    self.send(200, gmodern.note(ctx, base, garden, n, cards, cited=cited),
+                    self.send(200, gmodern.note(ctx, base, garden, n, cards, cited=cited, promote=blog_promotion(n)),
                               headers=[("Cache-Control", "no-store")] if private else ())
                 else:
                     self.send(404, shell.not_found(ctx, gpath))
@@ -1055,6 +1090,33 @@ def make_handler(listener):
                 return self.send(502, gmodern.blog_publish_page(ctx, "", path, refused=str(err)[:200]),
                                  headers=[NO_STORE])
 
+        def blog_promote(self, data):
+            """POST /blog/promote (the owner's, same-origin, with the write key only): without confirm=1 the
+            confirmation, with the files and the draft text Niwa would add and their findings, or why it can't; with
+            it, the one add-only write (blogpublish.Publisher.promote) of exactly what the confirmation showed (its
+            digest), the note's mapping kept in Niwa's state, and what came of it. Nothing is written before the
+            confirmation, nor on a refusal."""
+            ctx = self.ctx()
+            n = garden.get(str(data.get("slug") or ""))
+            if n is None:
+                return self.send(404, shell.not_found(ctx, "/blog/promote"), headers=[NO_STORE])
+            draft = None
+            build = lambda: blogpromote.build(n, garden, blog.posts(), garden.deny)
+            try:
+                if data.get("confirm") != "1":
+                    draft = build()
+                    blog_publisher.check_new(draft, None)
+                    return self.send(200, gmodern.blog_promote_page(ctx, "", n, draft, draft.found), headers=[NO_STORE])
+                sha, draft = blog_publisher.promote(build, str(data.get("digest") or ""))
+                state.set_promoted(n.slug, draft.path, sha)
+                return self.send(200, gmodern.blog_promote_page(ctx, "", n, draft, done=sha), headers=[NO_STORE])
+            except blogpublish.Refused as no:
+                return self.send(no.status, gmodern.blog_promote_page(ctx, "", n, draft, no.found, refused=no.message),
+                                 headers=[NO_STORE])
+            except (blog_mod.BlogError, OSError, subprocess.SubprocessError) as err:
+                return self.send(502, gmodern.blog_promote_page(ctx, "", n, draft, refused=str(err)[:200]),
+                                 headers=[NO_STORE])
+
         def same_origin(self):
             host = self.headers.get("Host", "")
             ref = self.headers.get("Origin") or self.headers.get("Referer") or ""
@@ -1104,7 +1166,7 @@ def make_handler(listener):
                 self.drain(self.content_length())
                 return self.send_json(404, {"error": "not found"}) if api else \
                     self.send(404, "not found\n", "text/plain")
-            if path == "/blog/publish" and blog_publisher is None:     # no write key: no write path at all
+            if path in BLOG_WRITES and blog_publisher is None:     # no write key: no write path at all
                 self.drain(self.content_length())
                 return self.send(404, shell.not_found(self.ctx(), path))
             base = ""
@@ -1127,7 +1189,7 @@ def make_handler(listener):
                 power = self.may("publish") if IDENTITY is not None else None
                 if path in ("/dismiss", "/publish", "/meta") and power is False:
                     raise WriteError(403, "only the owner tends the garden (niwa publish)")
-                if path == "/blog/publish" and (power is False or not self.owner() or api):
+                if path in BLOG_WRITES and (power is False or not self.owner() or api):
                     raise WriteError(403, "only the owner publishes to the blog")
                 if path in ("/api/suggest", "/api/garden/suggest"):
                     if not self.may("suggest"):
@@ -1167,6 +1229,8 @@ def make_handler(listener):
                     self.send(302, "", "text/plain", headers=[("Location", "%s/n/%s" % (base, quote(n.slug)))])
                 elif path == "/blog/publish":
                     return self.blog_publish(data)
+                elif path == "/blog/promote":
+                    return self.blog_promote(data)
                 elif path == "/meta":
                     rel = data.get("rel", "")
                     n = garden.get(rel[:-3] if rel.endswith(".md") else rel)

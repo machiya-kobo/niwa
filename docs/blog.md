@@ -57,6 +57,37 @@ If you or your phone pushed to `main` in the meantime, Niwa fetches the new `mai
 
 Niwa builds the commit with git's plumbing in a temporary index and object directory, so its read clone stays exactly as it was. Only the owner can press it: the same sign-in and same-site form post as the garden's Publish.
 
+## Promote a note to a post
+
+With the same write key, a note that is in the garden gets a Promote to post button in its Tend section on the desk. It turns the note into a new draft on the blog.
+
+Press it and Niwa shows the files it would add and the draft's text, line by line, with what the check found. Press Promote to post again to confirm, and Niwa adds them to `main` in one commit, `niwa: new draft _drafts/<slug>.md`, pushed the same way as Publish:
+
+- `_drafts/<slug>.md`, the slug made from the note's title the way the blog's prepare step makes it;
+- each image the draft shows, as `_attachments/<file>`.
+
+The draft holds only what the garden publishes of the note: its Garden section, and Updates if there are any. Niwa writes it the way a draft from your phone looks:
+
+- **Front matter:** `title`, `description` (the note's `summary`), an empty `category`, `tags` on one line, and `published: false`. Only lowercase tags made of letters, digits and dashes come along, so `topic/paper` doesn't. Prepare sets the date, slug and layout, and nothing in the draft names the note.
+- **Links:** a `[[wikilink]]` that names a live post on the blog stays a wikilink, `[[Post title]]`, which prepare turns into a link. Every other wikilink becomes its text: the garden is on your tailnet, and the blog refuses tailnet names.
+- **Images:** each becomes `![[file|alt]]`, with the note's alt text, or the file's name in plain words. Prepare moves it into `assets/` and strips its location data.
+- **The title:** a first line that is the note's title as a `#` heading is left out. The post's title is its heading.
+
+Fill in its category, then publish it from the Blog tab.
+
+Niwa refuses, and writes nothing, when:
+
+- the check finds an error in the draft or in a file name. A tailnet name counts, as it does for a blog post, even though the garden only warned about it;
+- the blog already has any of the files, compared without regard to case (your phone's Obsidian would treat `Washi-paper.md` and `washi-paper.md` as one file). Niwa never changes or removes a file there;
+- the note or the blog changed since the confirmation, so the draft would differ from what you saw;
+- the note isn't in the garden, or shows an image the garden doesn't have.
+
+If someone pushed to `main` in the meantime, Niwa fetches it, builds the draft again and, if it is the same and its files are still new, tries again, up to three times.
+
+Niwa remembers which note became which draft in its own database (`NIWA_DB`), never in the vault or the blog. The note's page then says **Draft in the blog**, linked to its row on the Blog tab, while the draft is on `main`. When the blog's prepare step removes the draft and adds its post in one commit, the page says **Became a blog post**, linked to the post as the Stream links it. Niwa works that out from the history of the blog clone it already fetches. If the draft is removed some other way, the button comes back.
+
+The public garden, Gemini, Gopher and the feed show none of this.
+
 ## Check a post: `niwa check`
 
 Run it from a plain checkout of Niwa, with Python 3 and the packages Niwa needs (`markdown`, `pyyaml`). No running Niwa, no vault:

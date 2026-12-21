@@ -3000,6 +3000,11 @@ class PublicGardenTest(unittest.TestCase):
             mock.patch.object(niwa, "blog_publisher", blogpublish.Publisher(self.blog, "/keys/blog.sentinel")),   # Publish on
             # a day when the demo blog has a live and a held post in the stream's 30 days (0.24.0)
             mock.patch.object(niwa.stream, "today", lambda: __import__("datetime").date(2026, 12, 20)),
+            # Promote to post (0.25.0): Glue and paste became the draft Night market, so its owner page says so
+            mock.patch.object(niwa.state, "promoted", lambda slug: {"draft": "_drafts/Night market.md", "sha": "a" * 40,
+                                                                    "at": "2026-12-20T00:00:00Z"}
+                              if slug == "Notes/Glue and paste" else None),
+            mock.patch.object(self.blog, "follow", lambda since, draft: ("draft", draft)),
         ]
         for p in self.patches:
             p.start()
@@ -3107,6 +3112,9 @@ class PublicGardenTest(unittest.TestCase):
         _, cited = req("/n/Notes/Glue%20and%20paste")
         self.assertIn('Cited in the Blog</h3><ul class="garden-list plain blogcited"><li><a href="https://blog.sentinel.'
                       'example/public/blog/2026/choosing-washi/">Choosing washi</a></li></ul>', cited)
+        self.assertIn('Draft in the blog: <a href="/blog#blog-draft">Night market</a>', cited)        # Promote to post's
+        self.assertIn('action="/blog/promote"', body)
+        self.assertIn(">Promote to post</button>", body)
         _, owner_stream = req("/stream")          # the blog's entries, which the public /stream and gemini/gopher never show
         for want in ("posted to the blog", "Choosing washi", "blog.sentinel.example/public/blog/2026/choosing-washi/",
                      "waiting for approval", "Washi glue", "blog.sentinel.example/preview/blog/2026/washi-glue/"):
@@ -3127,7 +3135,9 @@ class PublicGardenTest(unittest.TestCase):
                                              "/settings", "Tend", "synced", "/sw.js", "manifest", "evil.example",
                                              "Publish with", "Publish to garden", "Unpublish", "Preview", 'class="found',
                                              "posted to the blog", "waiting for approval", "ev-blog",
-                                             "Cited in the Blog", "blogcited", "Linked from the garden"):
+                                             "Cited in the Blog", "blogcited", "Linked from the garden",
+                                             "Promote to post", "/blog/promote", "bpromote", "Draft in the blog",
+                                             "Became a blog post", "_attachments"):
                     self.assertNotIn(bad, body, (path, bad))
         status, _, body = self.get("/n/Notes/Glue%20and%20paste")                 # the cited note is public, its citation not
         self.assertEqual((status, "Wheat paste." in body), (200, True))
@@ -3144,15 +3154,16 @@ class PublicGardenTest(unittest.TestCase):
         self.assertIn("<link>https://garden.example/n/", rss)                    # NIWA_GARDEN_URL, never Host
 
     def test_the_public_garden_has_no_publish_route(self):
-        for path in ("/blog/publish", "/publish"):
+        for path in ("/blog/publish", "/publish", "/blog/promote"):
             status, _, body = self.raw_post(path)
             self.assertIn(status, (403, 404, 405, 501), path)
             self.assertNotIn("Publish", body)
+            self.assertNotIn("Promote", body)
 
     def raw_post(self, path):
         import socket
         with socket.create_connection(("127.0.0.1", self.port), timeout=10) as c:
-            body = b"path=_drafts%2FNight+market.md&blob=x&confirm=1"
+            body = b"path=_drafts%2FNight+market.md&blob=x&confirm=1&slug=Notes%2FPublic+lantern&digest=x"
             c.sendall(b"POST %s HTTP/1.0\r\nHost: garden.example\r\nTailscale-User-Login: owner@test\r\n"
                       b"Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s"
                       % (path.encode(), len(body), body))
@@ -3171,7 +3182,8 @@ class PublicGardenTest(unittest.TestCase):
                     "/blog", "/blog/2026/washi-glue/", "/n/_drafts/Night%20market", "/a/_drafts/x.png"):
             for proto, text in (("gemini", SweepFixesTest.gemini(sel or "/")), ("gopher", SweepFixesTest.gopher(sel))):
                 for bad in self.SENTINELS + self.BLOG + ("/blog", "posted to the blog", "waiting for approval", "blog post",
-                                                         "Cited in the Blog"):
+                                                         "Cited in the Blog", "Promote to post", "Draft in the blog",
+                                                         "_attachments"):
                     self.assertNotIn(bad, text, (proto, sel, bad))
 
     def test_the_header_keeps_the_markup_machiya_css_lays_out_as_one_row(self):
@@ -3958,7 +3970,7 @@ class BlogSourceTest(unittest.TestCase):
         for word in ("GitSync", "import writer", "from writer", "Writer(", "os.remove", "open(", ".write("):
             self.assertNotIn(word, src, word)
         self.assertEqual(set(self.blog_mod.READ_ONLY_GIT), {"init", "config", "ls-remote", "fetch", "rev-parse", "ls-tree",
-                                                            "cat-file"})
+                                                            "cat-file", "log"})
         with open(niwa.__file__, encoding="utf-8") as f:
             app = f.read()
         self.assertNotIn("blog", app[app.index("sync = GitSync("):app.index("writer = Writer(")])
@@ -4508,7 +4520,7 @@ class BlogPublishTest(unittest.TestCase):
             with self.assertRaises(self.bm.BlogError, msg=verb):                                     # list is as it was
                 b.git(verb)
         self.assertEqual(set(self.bm.READ_ONLY_GIT), {"init", "config", "ls-remote", "fetch", "rev-parse", "ls-tree",
-                                                      "cat-file"})
+                                                      "cat-file", "log"})
         with mock.patch.dict(os.environ, GIT_SSH_COMMAND="ssh -i /keys/vault -o UserKnownHostsFile=/data/kh",
                              GIT_DIR="/elsewhere"):
             env = pub.env(w)
@@ -4533,7 +4545,7 @@ class BlogPublishTest(unittest.TestCase):
         head = b.heads["main"]
         mode, blob = b.entries(head, ("_drafts/",))["_drafts/D.md"]
         w = pub.workdir()
-        sha = pub.commit(w, head, "_drafts/D.md", mode, self.bp.flip(b.raw(blob))[0])
+        sha = pub.commit(w, head, [("_drafts/D.md", mode, self.bp.flip(b.raw(blob))[0])], "niwa: publish _drafts/D.md")
         self.assertEqual(pub.push(w, sha), "ok")
         self.assertEqual(snapshot(), before)                                       # not a ref, not an object
         self.assertNotEqual(subprocess.run(["git", "--git-dir", b.path, "cat-file", "-e", sha]).returncode, 0)
@@ -4672,12 +4684,12 @@ class BlogPublishPageTest(unittest.TestCase):
                                              env=dict(env, **extra), capture_output=True, text=True, timeout=60)
         r = run(NIWA_BLOG_REPO_URL=self.url, NIWA_BLOG_WRITE_KEY_FILE=key)
         self.assertEqual(r.stdout.splitlines()[-2], "True", r.stderr)
-        self.assertIn(", Publish on drafts with its own write key, cloned into", r.stdout.splitlines()[-1])
+        self.assertIn(", Publish on drafts and Promote to post with its own write key, cloned into", r.stdout.splitlines()[-1])
         self.assertNotIn(key, r.stdout + r.stderr)                                  # never the key's path
         r = run(NIWA_BLOG_REPO_URL=self.url, NIWA_BLOG_WRITE_KEY_FILE=os.path.join(d, "missing"))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[-2], "False")
-        self.assertIn(", read only (Publish off: NIWA_BLOG_WRITE_KEY_FILE isn't a file Niwa can read), cloned into",
+        self.assertIn(", read only (Publish and Promote off: NIWA_BLOG_WRITE_KEY_FILE isn't a file Niwa can read), cloned into",
                       r.stdout.splitlines()[-1])
         self.assertNotIn("missing", r.stdout)
         r = run(NIWA_BLOG_REPO_URL=self.url)
@@ -5189,3 +5201,419 @@ class BlogCrossLinksTest(unittest.TestCase):
         for path in ("/n/Notes/Washi%20paper", "/blog", "/stream"):
             self.assertEqual(req(path)[0], 200)
         self.assertEqual((git(niwa.garden.repo, "status", "--porcelain"), git(self.blog.path, "for-each-ref")), before)
+
+
+class BlogPromoteTest(unittest.TestCase):
+    """0.25.0: Promote to post (blogpromote.py builds the draft, blogpublish.Publisher.promote writes it): a published
+    garden note becomes a new draft on the blog's main, in one commit that only adds files, after a confirmation that
+    shows them; Niwa's state remembers the note's draft and the note's page follows it to its post. PublicGardenTest
+    checks that the public garden, Gemini and Gopher show none of it."""
+    WASHI = ("---\ntitle: Washi paper\nsummary: Which paper lets the \"light\" through.\n"
+             "tags: [topic/paper, Washi, kozo-paper, \"Bad Tag!\", paper, washi, area/crafts]\npublish: true\n---\n"
+             "# Washi paper\n\nA private intro that never leaves.\n\n## Garden\n\n"
+             "Thin [[Kozo]] paper. See [[Choosing washi|my washi post]], [[Notes/Glue and paste|the paste]] and "
+             "[[Lantern#Frame|the frame]]. Held: [[Washi glue]].\n\n"
+             "![[lantern.png]] ![[lantern.png|300]] ![[frame-photo_02.png|The frame, lit|300]] "
+             "![Rice paper](Notes/rice%20paper.png) ![remote](https://example.com/x.png) ![[Kozo]]\n\n"
+             "### Weights\n\nKozo, gampi.\n\n## Private\n\nNever this.\n\n## Updates\n\n- 2026-12-01: Added the weights.\n")
+    WANT = ("---\ntitle: \"Washi paper\"\ndescription: \"Which paper lets the \\\"light\\\" through.\"\ncategory:\n"
+            "tags: washi kozo-paper paper\npublished: false\n---\n\n"
+            "Thin Kozo paper. See [[Choosing washi]], the paste and the frame. Held: Washi glue.\n\n"
+            "![[lantern.png|lantern]] ![[lantern.png|lantern]] ![[frame-photo_02.png|The frame, lit]] "
+            "![[rice paper.png|Rice paper]] ![remote](https://example.com/x.png) Kozo\n\n"
+            "### Weights\n\nKozo, gampi.\n\n## Updates\n\n- 2026-12-01: Added the weights.\n")
+
+    def setUp(self):
+        import blog
+        import blogpromote
+        import blogpublish
+        self.bm, self.bpr, self.bp = blog, blogpromote, blogpublish
+        self.dir = tempfile.mkdtemp(dir=TMP)
+        self.work, self.url = demo_blog(self.dir)
+        self.blog = blog.BlogRepo(self.url, os.path.join(self.dir, "clone.git"))
+        assert self.blog.sync(), self.blog.error
+        self.pub = blogpublish.Publisher(self.blog, os.path.join(self.dir, "key"), "", ("garden", "garden@niwa"))
+        root = niwa.garden.root
+        self.made = [write_note("Notes/Washi paper.md", self.WASHI),
+                     write_note("Notes/Unplanted.md", "---\ntitle: Unplanted\n---\nNot in the garden.\n")]
+        for rel, data in (("Notes/frame-photo_02.png", b"\x89PNG frame"), ("Notes/rice paper.png", b"\x89PNG rice")):
+            with open(os.path.join(root, rel), "wb") as f:
+                f.write(data)
+            self.made.append(os.path.join(root, rel))
+        niwa.garden.revision += "x"
+        self.patches = [mock.patch.object(niwa, "blog", self.blog), mock.patch.object(niwa.shell, "BLOG", True),
+                        mock.patch.object(niwa, "blog_publisher", self.pub),
+                        mock.patch.object(niwa, "BLOG_PREVIEW", "https://preview.example"),
+                        mock.patch.object(niwa, "BLOG_PUBLIC", "")]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        for path in self.made:
+            os.remove(path)
+        niwa.state.db.execute("DELETE FROM promoted")
+        niwa.state.db.commit()
+        niwa.garden.revision += "x"
+
+    def note(self, slug="Notes/Washi paper"):
+        return niwa.garden.get(slug)
+
+    def build(self, slug="Notes/Washi paper"):
+        return self.bpr.build(self.note(slug), niwa.garden, self.blog.posts(), niwa.garden.deny)
+
+    def page(self, slug="Notes/Washi paper"):
+        return req("/n/" + urllib.parse.quote(slug))[1]
+
+    def press(self, slug="Notes/Washi paper", **extra):
+        with mock.patch.object(sys, "stdout", io.StringIO()) as out:
+            status, body = req("/blog/promote", dict(slug=slug, **extra))
+        return status, body, out.getvalue()
+
+    def confirm(self, slug="Notes/Washi paper"):
+        return self.press(slug, confirm="1", digest=self.build(slug).digest)
+
+    def author(self, files, message="author", remove=()):
+        """The author's own commit on the blog's main (pulled first, so it goes on top of Niwa's)."""
+        git(self.work, "pull", "-q", "--no-rebase", self.url, "main")
+        for rel, data in files.items():
+            path = os.path.join(self.work, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(data)
+        for rel in remove:
+            git(self.work, "rm", "-q", rel)
+        git(self.work, "add", "-A")
+        git(self.work, "commit", "-q", "-m", message)
+        git(self.work, "push", "-q", self.url, "main")
+        assert self.blog.sync(), self.blog.error
+        return git(self.work, "rev-parse", "HEAD").strip()
+
+    # -- the draft -------------------------------------------------------------------------------------------------
+
+    def test_the_draft_is_the_published_part_in_the_blogs_format(self):
+        d = self.build()
+        self.assertEqual((d.path, d.title), ("_drafts/washi-paper.md", "Washi paper"))
+        self.assertEqual(d.text, self.WANT)
+        root = niwa.garden.root
+        self.assertEqual(d.files, [("_drafts/washi-paper.md", self.WANT.encode()),
+                                   ("_attachments/frame-photo_02.png", b"\x89PNG frame"),
+                                   ("_attachments/lantern.png", open(os.path.join(root, "Notes/lantern.png"), "rb").read()),
+                                   ("_attachments/rice paper.png", b"\x89PNG rice")])
+        fm, ok = self.bm.front_matter(d.text)
+        self.assertTrue(ok)
+        self.assertEqual(fm, {"title": "Washi paper", "description": 'Which paper lets the "light" through.',
+                              "category": None, "tags": "washi kozo-paper paper", "published": False})
+        post = self.bm.classify(d.path, d.text, False)
+        self.assertEqual((post.state, post.slug, post.tags, post.category), ("draft", "washi-paper",
+                                                                             ["washi", "kozo-paper", "paper"], ""))
+        self.assertEqual(d.found, [])
+        for gone in ("private intro", "Never this", "publish:", "summary", "Notes/", "garden", "date:", "slug:", "topic:",
+                     "layout:", "[[Kozo", "[[Washi glue", "|300", "%20"):
+            self.assertNotIn(gone, d.text, gone)
+
+    def test_a_whole_note_its_title_heading_and_its_slug(self):
+        self.made.append(write_note("Notes/Paper glue.md", "---\ntitle: \"Paper & Glue: notes!\"\npublish: true\n"
+                                    "tags: topic/x\n---\n\n# Paper & Glue: notes!\n\nWheat paste, [[Nowhere]].\n\n"
+                                    "# Second heading\n"))
+        d = self.build("Notes/Paper glue")
+        self.assertEqual(d.path, "_drafts/%s.md" % self.bm.slugify("Paper & Glue: notes!"))
+        self.assertEqual(d.path, "_drafts/paper-glue-notes.md")
+        self.assertEqual(d.text, "---\ntitle: \"Paper & Glue: notes!\"\ndescription:\ncategory:\ntags:\npublished: false\n"
+                                 "---\n\nWheat paste, Nowhere.\n\n# Second heading\n")
+        self.assertEqual(d.files, [(d.path, d.text.encode())])
+        self.made.append(write_note("Notes/Other title.md", "---\ntitle: Other title\npublish: true\n---\n# Not it\n\nx\n"))
+        self.assertTrue(self.build("Notes/Other title").text.endswith("---\n\n# Not it\n\nx\n"))   # another heading stays
+
+    def test_build_refuses_what_it_cant_promote(self):
+        with self.assertRaises(self.bp.Refused) as cm:
+            self.build("Notes/Unplanted")
+        self.assertEqual((cm.exception.status, cm.exception.message), (409, "only a note in the garden can be promoted"))
+        self.made.append(write_note("Notes/Bang.md", "---\ntitle: \"!!!\"\npublish: true\n---\nx\n"))
+        with self.assertRaises(self.bp.Refused) as cm:
+            self.build("Notes/Bang")
+        self.assertIn("no file name", cm.exception.message)
+        self.made.append(write_note("Notes/Gone image.md", "---\ntitle: Gone image\npublish: true\n---\n![[nowhere.png]]\n"))
+        with self.assertRaises(self.bp.Refused) as cm:
+            self.build("Notes/Gone image")
+        self.assertEqual(cm.exception.message, "it embeds an image the garden doesn't have: nowhere.png")
+
+    def test_the_draft_and_its_file_names_go_through_the_blogs_scan(self):
+        root = niwa.garden.root
+        with open(os.path.join(root, "Notes", "kiln.example-tail.ts.net.png"), "wb") as f:
+            f.write(b"\x89PNG")
+        self.made.append(os.path.join(root, "Notes", "kiln.example-tail.ts.net.png"))
+        self.made.append(write_note("Notes/Kiln.md", "---\ntitle: Kiln\npublish: true\n---\nIts page: kiln.example-tail.ts.net."
+                                    "\n\nMail maker@example.org.\n\n![[kiln.example-tail.ts.net.png|the kiln]]\n"))
+        self.assertTrue(self.note("Notes/Kiln").published)            # a tailnet name: the garden only warns
+        d = self.build("Notes/Kiln")
+        self.assertEqual([(f[0], f[1], f[2], f[3]) for f in d.found], [
+            (9, "error", "tailnet-name", "a tailnet name"), (11, "warn", "email", "an email address"),
+            (13, "error", "tailnet-name", "a tailnet name"), (0, "error", "tailnet-name", "a tailnet name in a file name")])
+        status, body, _ = self.press("Notes/Kiln")
+        self.assertEqual(status, 422)
+        self.assertIn("<h2>Not Promoted</h2>", body)
+        self.assertIn("the check found 3 errors. Nothing was written.", body)
+        self.assertIn('<span class="chip chk-err">3 Errors</span>', body)
+        self.assertIn('<details open class="findings">', body)
+        for line in ("Line 9: a tailnet name", "Line 11: an email address", "<li class=\"chk-err\">a tailnet name in a file name"):
+            self.assertIn(line, body)
+        self.assertIn("Fix the errors in the note first.", body)
+        self.assertIn('<pre class="bdraft">', body)                    # the draft, so the lines mean something
+        self.assertNotIn('name="confirm"', body)
+        before = remote_refs(self.url)
+        status, _, _ = self.press("Notes/Kiln", confirm="1", digest=d.digest)
+        self.assertEqual(status, 422)
+        self.assertEqual(remote_refs(self.url), before)
+
+    # -- the button and the confirmation ---------------------------------------------------------------------------
+
+    def test_the_button_on_a_published_notes_owner_page_with_the_key_only(self):
+        form = ('<form class="pubform bpromote" method="post" action="/blog/promote"><input type="hidden" name="slug" '
+                'value="Notes/Washi paper"><button type="submit">Promote to post</button></form>')
+        body = self.page()
+        self.assertIn(form, body)
+        self.assertLess(body.index('id="tend"'), body.index(form))
+        self.assertNotIn("/blog/promote", self.page("Notes/Unplanted"))     # not in the garden: nothing to copy
+        with mock.patch.object(niwa, "blog_publisher", None):
+            self.assertNotIn("/blog/promote", self.page())
+            self.assertNotIn("Promote to post", self.page())
+            before = remote_refs(self.url)
+            status, _, _ = self.confirm()
+            self.assertEqual(status, 404)                                    # no key: no route
+            self.assertEqual(req("/blog/promote", {"slug": "Notes/Washi paper"})[0], 404)
+            self.assertEqual(remote_refs(self.url), before)
+        with mock.patch.object(niwa, "blog", None), mock.patch.object(niwa.shell, "BLOG", False):
+            self.assertNotIn("Promote to post", self.page())
+
+    def test_the_confirmation_shows_the_files_and_the_text_and_writes_nothing(self):
+        before = remote_refs(self.url)
+        status, body, _ = self.press()
+        self.assertEqual(status, 200)
+        self.assertIn("<h2>Promote Washi paper to a Post?</h2>", body)
+        self.assertIn('<ul class="bfiles"><li><code>_drafts/washi-paper.md</code></li><li><code>_attachments/'
+                      'frame-photo_02.png</code> 10 bytes</li>', body)
+        self.assertIn("<li><code>_attachments/rice paper.png</code> 9 bytes</li></ul>", body)
+        self.assertIn("The check found nothing.", body)
+        self.assertIn('<pre class="bdraft"><code><span>---</span><span>title: &quot;Washi paper&quot;</span>', body)
+        self.assertIn("<span>![[lantern.png|lantern]] ![[lantern.png|lantern]]", body)
+        d = self.build()
+        self.assertIn('<input type="hidden" name="slug" value="Notes/Washi paper"><input type="hidden" name="digest" '
+                      'value="%s"><input type="hidden" name="confirm" value="1"><button type="submit">Promote to post'
+                      '</button>' % d.digest, body)
+        self.assertIn('<a class="button quiet" href="/n/Notes/Washi%20paper">Back to the Note</a>', body)
+        self.assertEqual(remote_refs(self.url), before)
+        self.assertIsNone(niwa.state.promoted("Notes/Washi paper"))
+        self.assertEqual(req("/blog/promote", {"slug": "Notes/Nowhere"})[0], 404)
+
+    # -- the write ---------------------------------------------------------------------------------------------------
+
+    def test_one_commit_on_main_that_only_adds_the_files(self):
+        before = remote_refs(self.url)
+        vault = (git(niwa.garden.repo, "status", "--porcelain"), git(niwa.garden.repo, "rev-parse", "HEAD"))
+        bare = self.url[len("file://"):]
+        d = self.build()
+        status, body, log = self.confirm()
+        self.assertEqual(status, 200, body)
+        sha = remote_refs(self.url)["refs/heads/main"]
+        self.assertEqual(git(bare, "rev-parse", sha + "^").strip(), before["refs/heads/main"])
+        self.assertEqual({k: v for k, v in remote_refs(self.url).items() if k != "refs/heads/main"},
+                         {k: v for k, v in before.items() if k != "refs/heads/main"})      # publish and the rest untouched
+        self.assertEqual(git(bare, "log", "-1", "--format=%an <%ae>|%s|%P", sha).strip(),
+                         "garden <garden@niwa>|niwa: new draft _drafts/washi-paper.md|%s" % before["refs/heads/main"])
+        status_lines = git(bare, "diff-tree", "--no-commit-id", "-r", "--no-renames", "--name-status", sha).splitlines()
+        self.assertEqual(status_lines, sorted("A\t" + p for p, _ in d.files))         # added, and only added
+        old = dict(l.split("\t", 1)[::-1] for l in git(bare, "ls-tree", "-r", sha + "^").splitlines())
+        new = dict(l.split("\t", 1)[::-1] for l in git(bare, "ls-tree", "-r", sha).splitlines())
+        self.assertEqual({k: v for k, v in new.items() if k in old}, old)               # every old path, byte for byte
+        self.assertEqual(set(new) - set(old), {p for p, _ in d.files})
+        for path, data in d.files:
+            self.assertEqual(subprocess.run(["git", "--git-dir", bare, "cat-file", "blob", "%s:%s" % (sha, path)],
+                                            capture_output=True, check=True).stdout, data)
+            self.assertTrue(new[path].startswith("100644 blob "), path)
+        self.assertIn("<h2>Promoted to a Draft</h2>", body)
+        self.assertIn("Niwa added <code>_drafts/washi-paper.md</code> and 3 images to the blog&rsquo;s <code>main</code>, "
+                      "commit <code>%s</code>." % sha[:12], body)
+        self.assertEqual(log.strip().splitlines(), ["niwa: blog: added %s as %s on main" % (
+            ", ".join(p for p, _ in d.files), sha)])
+        self.assertNotIn(self.pub.key_file, log)
+        rec = niwa.state.promoted("Notes/Washi paper")                                   # Niwa's own state
+        self.assertEqual((rec["draft"], rec["sha"]), ("_drafts/washi-paper.md", sha))
+        self.assertRegex(rec["at"], r"\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
+        self.assertEqual(niwa.state.db.execute("SELECT slug FROM promoted").fetchall(), [("Notes/Washi paper",)])
+        self.assertEqual((git(niwa.garden.repo, "status", "--porcelain"), git(niwa.garden.repo, "rev-parse", "HEAD")),
+                         vault)                                                          # nothing in the vault
+        self.assertEqual(self.blog.heads["main"], sha)                                   # fetched back at once
+        self.assertIn("Washi paper", BlogTabTest.section(None, req("/blog")[1], "draft"))
+        self.assertEqual([x for x in os.listdir(self.dir) if x.startswith("niwa-publish-")], [])
+        body = self.page()
+        self.assertIn('<p class="pubform bpromoted"><span>Draft in the blog: <a href="/blog#blog-draft">Washi paper</a></span></p>', body)
+        self.assertNotIn("/blog/promote", body)                                          # no second button
+        status, body, _ = self.confirm()                                                 # pressed again anyway: refused
+        self.assertEqual(status, 409)
+        self.assertIn("the blog already has _attachments/frame-photo_02.png, _attachments/lantern.png, _attachments/"
+                      "rice paper.png, _drafts/washi-paper.md. Nothing was written.", body)
+        self.assertEqual(remote_refs(self.url)["refs/heads/main"], sha)
+
+    def test_a_path_on_main_refuses_without_case_and_a_file_in_a_folders_place(self):
+        before = remote_refs(self.url)
+        for files, taken in (({"_drafts/Washi-Paper.md": b"---\ntitle: Mine\n---\n"}, "_drafts/washi-paper.md"),
+                             ({"_attachments/lantern.png": b"x"}, "_attachments/lantern.png"),
+                             ({"_attachments": b"a file, not a folder\n"},
+                              "_attachments/frame-photo_02.png, _attachments/lantern.png, _attachments/rice paper.png")):
+            where = tempfile.mkdtemp(dir=TMP)
+            work, url = small_blog(where, files)
+            b = self.bm.BlogRepo(url, os.path.join(where, "clone.git"))
+            self.assertTrue(b.sync(), b.error)
+            pub = self.bp.Publisher(b, os.path.join(where, "key"))
+            with mock.patch.object(niwa, "blog", b), mock.patch.object(niwa, "blog_publisher", pub):
+                before = remote_refs(url)
+                status, body, _ = self.press()
+                self.assertEqual(status, 409, files)
+                self.assertIn("the blog already has %s. Nothing was written." % taken, body)
+                status, body, _ = self.confirm()
+                self.assertEqual(status, 409, files)
+                self.assertEqual(remote_refs(url), before)
+
+    def test_what_changed_since_the_confirmation_refuses(self):
+        before = remote_refs(self.url)
+        d = self.build()
+        status, body, _ = self.press(confirm="1", digest="0" * 64)
+        self.assertEqual(status, 409)
+        self.assertIn("the note or the blog changed since the page was drawn", body)
+        write_note("Notes/Washi paper.md", self.WASHI.replace("Thin", "Very thin"))      # the note, edited since
+        status, body, _ = self.press(confirm="1", digest=d.digest)
+        self.assertEqual(status, 409)
+        self.assertIn("changed since", body)
+        self.assertEqual(remote_refs(self.url), before)
+        self.assertIsNone(niwa.state.promoted("Notes/Washi paper"))
+
+    def test_a_race_is_rebuilt_on_the_new_main_and_a_path_that_appears_refuses(self):
+        real, pushes = self.pub.push, []
+
+        def racing(files):
+            def push(w, sha):
+                pushes.append(sha)
+                if len(pushes) == 1:
+                    git(self.work, "pull", "-q", "--no-rebase", self.url, "main")
+                    for rel, data in files.items():
+                        with open(os.path.join(self.work, rel), "wb") as f:
+                            f.write(data)
+                    git(self.work, "add", "-A")
+                    git(self.work, "commit", "-q", "-m", "author")
+                    git(self.work, "push", "-q", self.url, "main")
+                return real(w, sha)
+            return push
+        with mock.patch.object(self.pub, "push", racing({"_drafts/Other.md": b"---\ntitle: Other\n---\n"})):
+            status, body, log = self.confirm()
+        self.assertEqual((status, len(pushes)), (200, 2), body)
+        bare = self.url[len("file://"):]
+        sha = remote_refs(self.url)["refs/heads/main"]
+        self.assertEqual(git(bare, "rev-parse", sha + "^").strip(), git(self.work, "rev-parse", "HEAD").strip())
+        self.assertEqual(git(bare, "diff-tree", "--no-commit-id", "-r", "--name-status", sha).count("A\t"), 4)
+        self.assertEqual(log.count("niwa: blog: added"), 1)
+
+        niwa.state.db.execute("DELETE FROM promoted")
+        self.setUp_blog_again()
+        pushes[:] = []
+        with mock.patch.object(self.pub, "push", racing({"_drafts/washi-paper.md": b"---\ntitle: Mine\n---\n"})):
+            status, body, _ = self.confirm()
+        self.assertEqual(status, 409)
+        self.assertIn("the blog already has _drafts/washi-paper.md", body)
+        self.assertEqual(remote_refs(self.url)["refs/heads/main"], git(self.work, "rev-parse", "HEAD").strip())
+        self.assertIsNone(niwa.state.promoted("Notes/Washi paper"))
+
+    def setUp_blog_again(self):
+        for p in self.patches:
+            p.stop()
+        self.setUp_blog_only()
+
+    def setUp_blog_only(self):
+        self.dir = tempfile.mkdtemp(dir=TMP)
+        self.work, self.url = demo_blog(self.dir)
+        self.blog = self.bm.BlogRepo(self.url, os.path.join(self.dir, "clone.git"))
+        assert self.blog.sync(), self.blog.error
+        self.pub = self.bp.Publisher(self.blog, os.path.join(self.dir, "key"), "", ("garden", "garden@niwa"))
+        self.patches = [mock.patch.object(niwa, "blog", self.blog), mock.patch.object(niwa.shell, "BLOG", True),
+                        mock.patch.object(niwa, "blog_publisher", self.pub),
+                        mock.patch.object(niwa, "BLOG_PREVIEW", "https://preview.example"),
+                        mock.patch.object(niwa, "BLOG_PUBLIC", "")]
+        for p in self.patches:
+            p.start()
+
+    def test_only_the_owners_same_origin_form_post(self):
+        before = remote_refs(self.url)
+        data = dict(slug="Notes/Washi paper", confirm="1", digest=self.build().digest)
+        self.assertEqual(req("/blog/promote", data, origin=False)[0], 403)
+        self.assertEqual(req("/blog/promote", data, user="stranger@test")[0], 403)
+        st, _, _ = call("POST", "/blog/promote", {"Tailscale-User-Login": "owner@test", "Origin": "https://evil.example"},
+                        urllib.parse.urlencode(data).encode())
+        self.assertEqual(st, 403)
+        with mock.patch.object(SERVER.RequestHandlerClass, "owner", lambda self: False):
+            self.assertEqual(req("/blog/promote", data)[0], 403)
+        self.assertEqual(req("/api/blog/promote", json_body=data)[0], 405)       # no API for it
+        self.assertEqual(req("/blog/promote")[0], 404)                           # GET: no such page
+        self.assertEqual(remote_refs(self.url), before)
+        self.assertIsNone(niwa.state.promoted("Notes/Washi paper"))
+
+    # -- following the draft -----------------------------------------------------------------------------------------
+
+    def test_the_note_follows_its_draft_to_its_post(self):
+        status, _, _ = self.confirm()
+        self.assertEqual(status, 200)
+        self.author({"notes.txt": b"x\n"})                                          # an unrelated commit: still a draft
+        self.assertIn("Draft in the blog: <a href=\"/blog#blog-draft\">Washi paper</a>", self.page())
+        draft = open(os.path.join(self.work, "_drafts", "washi-paper.md"), "rb").read()
+        self.author({"_drafts/washi-paper.md": draft.replace(b"published: false", b"published: true")})
+        self.assertIn("Draft in the blog: <a href=\"/blog#blog-ready\">Washi paper</a>", self.page())   # ready: its row
+        # the blog's prepare step: the draft removed and a held post added, in one commit, with another post
+        self.author({"_posts/2026/2026-12-21-washi-paper.md": b"---\ntitle: \"Washi paper\"\npublished: false\n---\n\nx\n",
+                     "_posts/2026/2026-12-21-another.md": b"---\ntitle: Another\npublished: false\n---\n\ny\n"},
+                    "prepare", remove=("_drafts/washi-paper.md", "_drafts/Night market.md"))
+        body = self.page()
+        self.assertIn('<p class="pubform bpromoted"><span>Became a blog post: <a href="https://preview.example/blog/2026/'
+                      'washi-paper/">Washi paper</a></span></p>', body)
+        self.assertNotIn("Draft in the blog", body)
+        self.assertNotIn("/blog/promote", body)                                  # no second draft of it
+        with mock.patch.object(niwa, "BLOG_PUBLIC", "https://blog.example.com"):
+            self.author({"_posts/2026/2026-12-21-washi-paper.md": b"---\ntitle: \"Washi paper\"\n---\n\nx\n"}, "release")
+            self.assertIn('Became a blog post: <a href="https://blog.example.com/blog/2026/washi-paper/">Washi paper</a>',
+                          self.page())                                           # live: the public blog, as in step 3
+        self.author({}, "renamed", remove=("_posts/2026/2026-12-21-washi-paper.md",))
+        self.assertIn('Became a blog post: <b>Washi paper</b>', self.page())    # gone since: its title, no link
+
+    def test_a_draft_removed_without_a_post_shows_nothing_and_the_button_again(self):
+        self.assertEqual(self.confirm()[0], 200)
+        self.author({"_posts/2026/2026-12-21-unrelated.md": b"---\ntitle: Unrelated\n---\n"}, "discard",
+                    remove=("_drafts/washi-paper.md",))
+        body = self.page()
+        for gone in ("Draft in the blog", "Became a blog post"):
+            self.assertNotIn(gone, body)                                         # another post, not its slug: not it
+        self.assertIn("Promote to post", body)
+
+    def test_following_reads_the_clone_only(self):
+        self.assertEqual(self.confirm()[0], 200)
+        calls = []
+        real = self.blog.git
+        with mock.patch.object(self.blog, "git", lambda *a, **k: calls.append(a[0]) or real(*a, **k)), \
+                mock.patch.object(self.blog, "sync", side_effect=AssertionError("no fetch on a page")):
+            self.assertIn("Draft in the blog", self.page())
+            self.assertIn("Draft in the blog", self.page())
+        self.assertLessEqual(set(calls), {"ls-tree", "cat-file", "log"})
+        self.author({"_posts/2026/2026-12-21-washi-paper.md": b"---\ntitle: Washi paper\npublished: false\n---\n"},
+                    "prepare", remove=("_drafts/washi-paper.md",))
+        calls.clear()
+        with mock.patch.object(self.blog, "git", lambda *a, **k: calls.append(a[0]) or real(*a, **k)):
+            self.assertIn("Became a blog post", self.page())
+            n = len(calls)
+            self.assertIn("Became a blog post", self.page())
+        self.assertIn("log", calls)
+        self.assertEqual(calls.count("log"), 2)                                  # worked out once per main
+        self.assertLessEqual(set(calls), {"ls-tree", "cat-file", "log"})
+        self.assertGreaterEqual(n, 1)
+        with mock.patch.object(niwa.state, "promoted", return_value={"draft": "_drafts/washi-paper.md", "sha": "f" * 40,
+                                                                      "at": "x"}), \
+                mock.patch.object(sys, "stdout", io.StringIO()):
+            self.assertEqual(req("/n/Notes/Washi%20paper")[0], 200)              # history it can't read: nothing shown
+            self.assertNotIn("Became a blog post", self.page())

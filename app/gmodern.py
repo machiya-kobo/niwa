@@ -119,9 +119,29 @@ def meta_form(base, n, g):
             '<button type="submit" class="quiet">Save</button></form>' % (base, e(n.rel), opts))
 
 
-def note(ctx, base, g, n, cards, checks=None, cited=()):
+def promote_block(base, n, info):
+    """The Tend section's blog lines (niwa.py's blog_promotion, the owner's only): "Draft in the blog" while the draft
+    Promote added is on main, "Became a blog post" once prepare made it a post, else the Promote to post button
+    (with the write key, on a published note)."""
+    if not info:
+        return ""
+    out = []
+    for key, said in (("draft", "Draft in the blog"), ("post", "Became a blog post")):
+        if info.get(key):
+            title, href = info[key]
+            out.append('<p class="pubform bpromoted"><span>%s: %s</span></p>' % (
+                said, ('<a href="%s">%s</a>' % (e(href), e(title))) if href else "<b>%s</b>" % e(title)))
+    if info.get("can"):
+        out.append('<form class="pubform bpromote" method="post" action="%s/blog/promote">'
+                   '<input type="hidden" name="slug" value="%s"><button type="submit">Promote to post</button></form>'
+                   % (base, e(n.slug)))
+    return "".join(out)
+
+
+def note(ctx, base, g, n, cards, checks=None, cited=(), promote=None):
     """A note's page. cited: [(post title, its link or "")] for the live blog posts that link it (blogrefs.py), from
-    the owner's route only; the public garden never shows them."""
+    the owner's route only; the public garden never shows them. promote: the blog lines of the Tend section
+    (promote_block), from the owner's route only."""
     card = cards.get(n.rel)
     tags = " ".join('<a class="tag" href="%s/t/%s">%s</a>' % (base, quote(t), e(t)) for t in n.tags
                     if t.startswith(("topic/", "area/")) and t != "area/projects")
@@ -199,8 +219,9 @@ def note(ctx, base, g, n, cards, checks=None, cited=()):
                         e(r.get("private_at") or ""))) if web_url(r.get("private_url")) and not public else ""))
                 for r in recs if web_url(r["url"]))
             rel_links.append(section("Links", "", '<ul class="garden-list plain linklist">%s</ul>' % rows))
-    tend = "" if public else ('<section class="gsec owner" id="tend"><h3 class="sechead">Tend</h3>%s%s</section>'
-                              % (meta_form(base, n, g), publish_form(ctx, base, n, checks, g.hold_digest(n), hits)))
+    tend = "" if public else ('<section class="gsec owner" id="tend"><h3 class="sechead">Tend</h3>%s%s%s</section>'
+                              % (meta_form(base, n, g), publish_form(ctx, base, n, checks, g.hold_digest(n), hits),
+                                 promote_block(base, n, promote)))
     main = ('<main class="garden"><article class="note">%s<header class="nhead">%s'
             '<p class="nmeta">%s<br>%s</p></header><div class="nbody is-garden">%s</div></article>%s%s</main>'
             % ("" if public else banner, heading, " &middot; ".join(meta), tags, body, "".join(rel_links), tend))
@@ -688,8 +709,9 @@ def blog_page(ctx, base, blog, preview="", deny=None, links=None, preview_error=
     public_error: why NIWA_BLOG_PUBLIC_URL was ignored."""
     listed = blog.listed()
     intro = ("Your blog&rsquo;s drafts and posts, from its <code>main</code> and <code>publish</code> branches. "
-             + ("Publish on a draft sets it to <code>published: true</code> on <code>main</code>. Niwa changes "
-                "nothing else." if publish else "Niwa reads them and never changes them."))
+             + ("Publish on a draft sets it to <code>published: true</code> on <code>main</code>, and Promote to post "
+                "on a garden note&rsquo;s page adds a new draft. Niwa changes nothing else." if publish else
+                "Niwa reads them and never changes them."))
     parts = [top(ctx, base, "blog"), '<main class="garden blog">', '<p class="none">%s</p>' % intro]
     if preview_error:
         parts.append('<p class="none blogerr">No Preview buttons: <code>NIWA_BLOG_PREVIEW_URL</code> was ignored because '
@@ -747,6 +769,65 @@ def blog_publish_page(ctx, base, post, found=(), refused="", done=""):
             % (e(post.path), check, blog_publish_form(base, post, confirm=True), back))
     return gpage(ctx, base, "Publish", top(ctx, base, "blog") + '<main class="garden blog"><section class="blogconfirm">'
                  '<div class="card blogrow"><h2>%s</h2>%s</div></section></main>' % (title, body), "blog")
+
+
+def draft_text(text):
+    """A draft's text as it will be written, one numbered line each (the findings name lines)."""
+    return '<pre class="bdraft"><code>%s</code></pre>' % "".join(
+        '<span>%s</span>' % e(line) for line in text.rstrip("\n").split("\n"))
+
+
+def draft_files(draft):
+    """The files Promote adds: the draft, then each image with its size."""
+    def size(n):
+        return "%d bytes" % n if n < 1024 else "%.0f KB" % (n / 1024) if n < 1 << 20 else "%.1f MB" % (n / (1 << 20))
+    return '<ul class="bfiles">%s</ul>' % "".join(
+        '<li><code>%s</code>%s</li>' % (e(path), "" if i == 0 else " %s" % size(len(data)))
+        for i, (path, data) in enumerate(draft.files))
+
+
+def blog_promote_form(base, n, draft):
+    """The confirmation's Promote to post button: it carries the draft's digest, so the press writes what was shown."""
+    return ('<form class="qpub" method="post" action="%s/blog/promote"><input type="hidden" name="slug" value="%s">'
+            '<input type="hidden" name="digest" value="%s"><input type="hidden" name="confirm" value="1">'
+            '<button type="submit">Promote to post</button></form>' % (base, e(n.slug), e(draft.digest)))
+
+
+def blog_promote_page(ctx, base, n, draft=None, found=(), refused="", done=""):
+    """Promote to post's pages, for the note n: the confirmation (draft: the files and the text Niwa would add, with
+    the check's findings), a refusal (refused: why; nothing was written) or what was written (done: the commit)."""
+    back = '<a class="button quiet" href="%s/n/%s">Back to the Note</a>' % (base, quote(n.slug))
+    chip, details = blog_findings(found) if found else ("", "")
+    listed = details.replace("<details ", "<details open ") if details else ""
+    errs = sum(1 for f in found if f[1] == "error")
+    if done:
+        images = len(draft.files) - 1
+        title, body = "Promoted to a Draft", (
+            '<p>Niwa added <code>%s</code>%s to the blog&rsquo;s <code>main</code>, commit <code>%s</code>. Fill in its '
+            'category, then publish it from the Blog tab.</p><div class="qacts">%s<a class="button quiet" '
+            'href="%s/blog#blog-draft">Open the Blog Tab</a></div>'
+            % (e(draft.path), (" and %d image%s" % (images, "" if images == 1 else "s")) if images else "",
+               e(done[:12]), back, base))
+    elif refused:
+        why = '<p>Niwa didn&rsquo;t promote <b>%s</b>: %s. Nothing was written.</p>' % (e(n.title), e(refused))
+        if errs:
+            why += ('<p>Fix the errors in the note first. The blog&rsquo;s prepare step would block them '
+                    'anyway.</p>')
+        title, body = "Not Promoted", why + ('<div class="meta">%s</div>%s' % (chip, listed) if found else "") + (
+            "<p>The draft Niwa would have added:</p>" + draft_files(draft) + draft_text(draft.text)
+            if draft is not None else "") + \
+            '<div class="qacts">%s</div>' % back
+    else:
+        check = ('<div class="meta">%s</div>%s' % (chip, listed)) if found else \
+            '<p class="meta"><span class="chip chk-ok">Clean</span> The check found nothing.</p>'
+        title, body = "Promote %s to a Post?" % e(n.title), (
+            '<p>Niwa adds a new draft to the blog&rsquo;s <code>main</code>, in one commit that adds these files and '
+            'changes nothing else:</p>%s%s<p>The draft, as Niwa writes it. Its category is empty: fill it in before '
+            'you publish it.</p>%s<div class="qacts">%s%s</div>'
+            % (draft_files(draft), check, draft_text(draft.text), blog_promote_form(base, n, draft), back))
+    return gpage(ctx, base, "Promote to Post", top(ctx, base, "blog") + '<main class="garden blog"><section '
+                 'class="blogconfirm"><div class="card blogrow"><h2>%s</h2>%s</div></section></main>' % (title, body),
+                 "blog")
 
 
 def today():

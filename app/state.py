@@ -1,8 +1,11 @@
-"""Niwa's state: the link-rot table and the scan acknowledgements (SQLite, NIWA_DB), and the garden's events.
+"""Niwa's state: the link-rot table, the scan acknowledgements and the notes promoted to blog drafts (SQLite, NIWA_DB),
+and the garden's events.
 
 Garden events (publish, unpublish, garden = growth/confidence/pin changes, suggest, unsuggest) are Niwa's own. New ones are appended to `.garden/events/YYYY-MM.jsonl` in the vault repo (committed with
 the garden's batch, union-merged, so they survive a lost /data). Older events from a shared board are read from
-`.board/events/*.jsonl` (the same event shapes). The link table is rebuildable: a fresh one re-checks every link.
+`.board/events/*.jsonl` (the same event shapes). The link table is rebuildable: a fresh one re-checks every link. The
+promoted table isn't: it is the one record of which note became which blog draft (never kept in the vault or the
+blog), so a lost one only drops the "Draft in the blog" and "Became a blog post" lines.
 """
 import datetime
 import glob
@@ -20,6 +23,7 @@ CREATE TABLE IF NOT EXISTS links (
     private_url TEXT, private_at TEXT, private_backend TEXT, private_checked TEXT);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS acks (rel TEXT, digest TEXT, at TEXT, actor TEXT, PRIMARY KEY (rel, digest));
+CREATE TABLE IF NOT EXISTS promoted (slug TEXT PRIMARY KEY, draft TEXT, sha TEXT, at TEXT);
 """
 
 
@@ -78,6 +82,22 @@ class State:
         for rel, d in rows:
             out.setdefault(rel, set()).add(d)
         return out
+
+    # -- Promote to post: which note became which blog draft (niwa.py's /blog/promote) ----------------------------
+
+    def set_promoted(self, slug, draft, sha):
+        """Remember that the note `slug` became the blog draft `draft`, added in commit `sha` (the latest promote of a
+        note replaces an earlier one)."""
+        now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self.lock, self.db:
+            self.db.execute("INSERT OR REPLACE INTO promoted (slug, draft, sha, at) VALUES (?, ?, ?, ?)",
+                            (slug, draft, sha, now))
+
+    def promoted(self, slug):
+        """{"draft", "sha", "at"} for a promoted note, or None."""
+        with self.lock:
+            row = self.db.execute("SELECT draft, sha, at FROM promoted WHERE slug = ?", (slug,)).fetchone()
+        return dict(zip(("draft", "sha", "at"), row)) if row else None
 
     # -- garden events --------------------------------------------------------------------------------------------
 

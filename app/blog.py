@@ -15,8 +15,8 @@ call goes through BlogRepo.git, which runs only the read verbs in READ_ONLY_GIT.
 to it or pushes it. The deploy key (NIWA_BLOG_SSH_KEY_FILE) is the clone's own core.sshCommand; the vault's
 GIT_SSH_COMMAND is dropped from these calls, since git would let it win.
 
-Niwa's one write, the owner's Publish on a draft, is blogpublish.py's, with its own key (NIWA_BLOG_WRITE_KEY_FILE) and
-its own verbs; it reads through this clone and writes nothing into it.
+Niwa's two writes, the owner's Publish on a draft and Promote to post on a garden note, are blogpublish.py's, with
+their own key (NIWA_BLOG_WRITE_KEY_FILE) and their own verbs; they read through this clone and write nothing into it.
 """
 import datetime
 import os
@@ -28,14 +28,16 @@ import time
 
 import yaml
 
-POSTS, DRAFTS = "_posts/", "_drafts/"
+POSTS, DRAFTS, ATTACHMENTS = "_posts/", "_drafts/", "_attachments/"
 MAIN, PUBLISH = "main", "publish"
 REFS = {MAIN: "refs/remotes/origin/main", PUBLISH: "refs/remotes/origin/publish"}
 # The only git verbs Niwa runs on the blog clone. init and config touch the local clone; fetch and ls-remote read the
-# remote; the rest read objects. No add, commit, push, merge, rebase, checkout, reset or update-ref.
-READ_ONLY_GIT = ("init", "config", "ls-remote", "fetch", "rev-parse", "ls-tree", "cat-file")
+# remote; the rest read objects (log follows a promoted draft to its post). No add, commit, push, merge, rebase,
+# checkout, reset or update-ref.
+READ_ONLY_GIT = ("init", "config", "ls-remote", "fetch", "rev-parse", "ls-tree", "cat-file", "log")
 NO_PUSH = "no-push://niwa-never-pushes-the-blog"     # remote.origin.pushurl: a stray push fails before it connects
 POST_NAME = re.compile(r"(\d{4})-(\d{2})-(\d{2})-(.+)\.(md|markdown|html)\Z")
+SHA_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
 CONFLICT_COPY = re.compile(r"\((?:phone )?conflict\b", re.I)    # sync-conflict copies are never published
 FRONT = re.compile(r"\A---\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
 LIVE_ROWS = 20          # the Blog tab lists this many recent live posts
@@ -258,6 +260,7 @@ class BlogRepo:
         self.lock = threading.Lock()
         self._blobs = {}          # blob sha -> text (immutable)
         self._posts, self._posts_key = [], None
+        self._follows = {}        # (main, since, draft) -> follow()'s answer, which only a new main changes
 
     # -- git, read verbs only ---------------------------------------------------------------------------------------
 
@@ -362,6 +365,57 @@ class BlogRepo:
     def raw(self, sha):
         """A blob's bytes, exactly as git has them (the Publish edit works on these, never on decoded text)."""
         return self.git("cat-file", "blob", sha)
+
+    def taken(self, sha, paths):
+        """The paths of `paths` that a commit already has, compared without case (the blog is also an Obsidian vault,
+        on a phone whose file system ignores it), and any path whose folder is a file there. Promote adds only paths
+        this leaves out."""
+        want = {p.lower(): p for p in paths}
+        folders = {p.rsplit("/", 1)[0].lower() for p in paths if "/" in p}
+        tops = sorted({p.split("/", 1)[0] for p in paths if "/" in p})
+        have = self.entries(sha, tuple(t + "/" for t in tops)) if tops else {}
+        out = set()
+        for path in have:
+            low = path.lower()
+            if low in want:
+                out.add(want[low])
+            if low in folders:                     # a file where a folder must be: every path under it is taken
+                out.update(p for p in paths if p.lower().startswith(low + "/"))
+        return sorted(out)
+
+    def follow(self, since, draft):
+        """Where a draft Niwa added in commit `since` went on main: ("draft", path) while main has it, ("post", post
+        path, commit) once the first commit after `since` that removed it also added its post under _posts/ (the blog's
+        prepare step does both in one change, and names the post by the draft's slug), or None (removed without its
+        post, or history Niwa can't read). Reads the clone's history only."""
+        head = self.heads.get(MAIN)
+        if not head or not SHA_RE.match(since or ""):
+            return None
+        key = (head, since, draft)
+        if key not in self._follows:
+            if len(self._follows) > 1000:
+                self._follows.clear()
+            self._follows[key] = self._follow(head, since, draft)
+        return self._follows[key]
+
+    def _follow(self, head, since, draft):
+        if draft in self.tree(head, (DRAFTS,)):
+            return ("draft", draft)
+        out = self.git("log", "--format=%H", "--no-renames", "--diff-filter=D", "%s..%s" % (since, head), "--",
+                       ":(literal)" + draft, check=False).decode().split()
+        if not out:
+            return None
+        gone = out[-1]                             # the first removal after Niwa added it
+        changes = self.git("log", "-1", "--format=", "--name-status", "--no-renames", gone, check=False).decode()
+        added = [line.split("\t", 1)[1] for line in changes.splitlines()
+                 if line.startswith("A\t") and line.split("\t", 1)[1].startswith(POSTS)
+                 and POST_NAME.match(line.rsplit("/", 1)[-1])]
+        if not added:
+            return None
+        before = self.git("cat-file", "blob", "%s^:%s" % (gone, draft), check=False).decode("utf-8", "replace")
+        was = classify(draft, before, False)            # the draft as prepare last saw it: its slug names the post
+        added = [p for p in added if was and POST_NAME.match(p.rsplit("/", 1)[-1]).group(4) == was.slug]
+        return ("post", added[0], gone) if len(added) == 1 else None
 
     def blobs(self, shas):
         """{sha: text} for blobs, read once each (git cat-file --batch)."""
