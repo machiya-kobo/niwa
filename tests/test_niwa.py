@@ -5134,6 +5134,56 @@ class BlogCrossLinksTest(unittest.TestCase):
         with mock.patch.object(niwa, "blog", None), mock.patch.object(niwa.shell, "BLOG", False):
             self.assertNotIn("Cited in the Blog", req("/n/Notes/Washi%20paper")[1])     # the blog off: nothing
 
+    def test_a_posts_permalink_is_its_url(self):
+        import blog
+        post = lambda fm, path="_posts/2008/2008-03-01-old-notes.html": blog.classify(path, "---\n%s---\nx\n" % fm, True)
+        self.assertEqual(post("title: A\n").url, "/blog/2008/old-notes/")                    # none: the Jekyll URL
+        for fm, want in (("permalink: /2008/03/old-notes.html\n", "/2008/03/old-notes.html"),
+                         ("permalink: /blog/2007/no-slash\n", "/blog/2007/no-slash"),         # as written, no / added
+                         ("permalink: notes/old/\n", "/notes/old/"),                          # a leading / added
+                         ("permalink: \"/quoted/\"\n", "/quoted/"),
+                         ("permalink:\n", "/blog/2008/old-notes/"), ("permalink: 2008\n", "/blog/2008/old-notes/"),
+                         ("permalink: https://elsewhere.example/x/\n", "/blog/2008/old-notes/"),
+                         ("permalink: [/a/, /b/]\n", "/blog/2008/old-notes/")):
+            self.assertEqual(post(fm).url, want, fm)
+        self.assertEqual(post("permalink: /lantern-stand/\n", "_drafts/Lantern stand.md").url, "/lantern-stand/")
+        self.assertEqual(post("permalink: /blog/2007/no-slash\nredirect_from:\n  - /old/one\n  - /old/two/\n"
+                              "  - /blog/2007/no-slash/\n  - https://elsewhere.example/x/\n  - 7\n").addresses,
+                         ["/blog/2007/no-slash/", "/old/one/", "/old/two/"])              # each once, with a /
+        self.assertEqual(post("redirect_from: /old-notes/\n").addresses, ["/blog/2008/old-notes/", "/old-notes/"])
+        self.assertEqual(post("redirect_from:\n").addresses, ["/blog/2008/old-notes/"])
+
+    def test_permalinks_and_redirect_from_in_the_cross_links(self):
+        import blog
+        _, url = small_blog(tempfile.mkdtemp(dir=TMP), {
+            "_posts/2007/2007-05-01-no-slash.md":
+                b"---\ntitle: No slash\npermalink: /blog/2007/no-slash\n---\n\nAbout [[Washi paper]].\n",
+            "_posts/2008/2008-03-01-old-notes.html":
+                b"---\ntitle: Old notes\npermalink: /2008/03/old-notes.html\nredirect_from:\n  - /notes/old/\n---\n<p>x</p>\n",
+            "_posts/2026/2026-12-03-moved.md": b"---\ntitle: Moved\nredirect_from: /moved\n---\n\nx\n",
+        })
+        small = blog.BlogRepo(url, os.path.join(self.dir, "permalink-clone.git"))
+        self.assertTrue(small.sync(), small.error)
+        self.made += [
+            write_note("Notes/Old links.md", "---\ntitle: Old links\npublish: true\n---\n"
+                       "https://blog.example.com/blog/2007/no-slash and https://preview.example/notes/old\n"),
+            write_note("Notes/Slash links.md", "---\ntitle: Slash links\npublish: true\n---\n"
+                       "https://blog.example.com/blog/2007/no-slash/?ref=x and https://blog.example.com/moved/ and "
+                       "https://blog.example.com/blog/2026/moved\n"),
+            write_note("Notes/Not them.md", "---\ntitle: Not them\npublish: true\n---\n"
+                       "https://blog.example.com/blog/2007/no-slash/more and https://blog.example.com/blog/2008/old-notes/\n"),
+        ]
+        with mock.patch.object(niwa, "blog", small):
+            refs = niwa.blog_refs()
+            names = lambda path: sorted(n.title for n in refs.linked(path))
+            self.assertEqual(names("_posts/2007/2007-05-01-no-slash.md"), ["Old links", "Slash links"])   # either way
+            self.assertEqual(names("_posts/2008/2008-03-01-old-notes.html"), ["Old links"])   # a redirect_from entry
+            self.assertEqual(names("_posts/2026/2026-12-03-moved.md"), ["Slash links"])       # both its addresses, once
+            self.assertEqual(self.cited("Notes/Washi paper"), 'Cited in the Blog</h3><ul class="garden-list plain '
+                             'blogcited"><li><a href="https://blog.example.com/blog/2007/no-slash">No slash</a></li></ul>')
+            self.assertIn('Linked from the garden: <a class="thing is-garden" href="/n/Notes/Old%20links">Old links</a>',
+                          self.row(req("/blog")[1], "Old notes"))
+
     def test_it_writes_nothing(self):
         before = (git(niwa.garden.repo, "status", "--porcelain"), git(self.blog.path, "for-each-ref"))
         for path in ("/n/Notes/Washi%20paper", "/blog", "/stream"):

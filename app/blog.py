@@ -158,6 +158,25 @@ def text_of(value):
     return "" if value is None else str(value).strip()
 
 
+def permalink(value):
+    """A post address from front matter (`permalink:` or a `redirect_from` entry): a path with a leading /, or "" when
+    it is empty or not a path (a full URL, a list, a number)."""
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    value = value.strip()
+    if "://" in value or value.startswith("//") or any(c.isspace() for c in value):
+        return ""
+    return value if value.startswith("/") else "/" + value
+
+
+def match_key(path):
+    """A post address as the cross-links compare them: with a trailing /, so /blog/2008/notes and /blog/2008/notes/
+    are the same post. "" stays ""."""
+    if not path:
+        return ""
+    return path if path.endswith("/") else path + "/"
+
+
 class Post:
     """One post or draft as the Blog tab shows it."""
 
@@ -171,8 +190,23 @@ class Post:
 
     @property
     def url(self):
-        """The post's address on the blog: /blog/YYYY/<slug>/."""
-        return "/blog/%s/%s/" % (self.date[:4], self.slug)
+        """The post's address on the blog: its `permalink:` when it has one (a few old posts), as written but with a
+        leading /, else /blog/YYYY/<slug>/."""
+        own = permalink(self.fm.get("permalink"))
+        return own or "/blog/%s/%s/" % (self.date[:4], self.slug)
+
+    @property
+    def addresses(self):
+        """Every address a link to this post may use, as match_key() gives them: its URL, then each `redirect_from`
+        entry (an old URL of the same post)."""
+        old = self.fm.get("redirect_from")
+        old = old if isinstance(old, list) else [old]
+        out = [match_key(self.url)]
+        for value in old:
+            key = match_key(permalink(value))
+            if key and key not in out:
+                out.append(key)
+        return out
 
     def __repr__(self):
         return "<Post %s %s>" % (self.state, self.path)

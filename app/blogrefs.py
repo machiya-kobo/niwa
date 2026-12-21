@@ -10,8 +10,9 @@ garden's index, with no network call and no write anywhere:
                   page (NIWA_KURA_URL + /n/<slug>), or a [[wikilink]] that vaultkit's resolver takes to it. The note's
                   owner page shows them as "Cited in the Blog".
   linked(path)    the published notes that link a post: a link that starts with NIWA_BLOG_PUBLIC_URL or
-                  NIWA_BLOG_PREVIEW_URL and goes on with the post's Jekyll URL (/blog/YYYY/<slug>/). The post's Blog tab
-                  row shows them as "Linked from the garden".
+                  NIWA_BLOG_PREVIEW_URL and goes on with one of the post's addresses: its Jekyll URL (its permalink:
+                  when set, else /blog/YYYY/<slug>/) or a redirect_from entry, with or without a trailing /. The
+                  post's Blog tab row shows them as "Linked from the garden".
 
 They are worked out again when the blog's heads, the garden's revision or its holds, the day (a draft's URL can depend
 on it) or an address changes, and kept otherwise. None of it is shown on the public garden, Gemini, Gopher or the feed:
@@ -118,7 +119,8 @@ class CrossLinks:
         """{post path: [published Note]} from each published note's links under the public or preview prefix."""
         by_url = {}
         for post in posts:
-            by_url.setdefault(post.url, []).append(post)
+            for address in post.addresses:      # its URL (a permalink: honoured) and each redirect_from entry
+                by_url.setdefault(address, []).append(post)
         out = {}
         if not by_url or not (public or preview):
             return out
@@ -129,8 +131,7 @@ class CrossLinks:
                     rest = path_after(url, prefix)
                     if rest is None:
                         continue
-                    rest = rest if rest.endswith("/") else rest + "/"
-                    found.update(p.path for p in by_url.get(rest, ()))
+                    found.update(p.path for p in by_url.get(blog_mod.match_key(rest), ()))
             for path in found:
                 out.setdefault(path, []).append(note)
         return out

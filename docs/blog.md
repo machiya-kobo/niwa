@@ -14,7 +14,7 @@ Set `NIWA_BLOG_REPO_URL` (and a deploy key, `NIWA_BLOG_SSH_KEY_FILE`; [settings]
 - **Drafts:** everything else in `_drafts/`.
 - **Live:** the 20 most recent posts.
 
-Each row has the title, date, category and tags, a Preview button when `NIWA_BLOG_PREVIEW_URL` is set (that address plus `/blog/YYYY/<slug>/`; a draft's slug is its `slug:`, else the one prepare would make from its title), and what the check found: the scan below and dead links. Live posts show dead links only. Niwa checks the links once a week, as it does the garden's, and never sends them to archive.org.
+Each row has the title, date, category and tags, a Preview button when `NIWA_BLOG_PREVIEW_URL` is set (that address plus the post's address: its `permalink:` when it has one, else `/blog/YYYY/<slug>/`; a draft's slug is its `slug:`, else the one prepare would make from its title), and what the check found: the scan below and dead links. Live posts show dead links only. Niwa checks the links once a week, as it does the garden's, and never sends them to archive.org.
 
 Held and unpublishing rows also show where their publish approval is: Waiting for Approval, Approved, Declined, Expired or Published, with the time it was asked or answered. Niwa reads that from the blog host's `_preview/publish.json` beside the preview (or `NIWA_BLOG_PUBLISH_STATE_URL`) after each fetch of the blog, never while drawing the page, and only shows it: it never acts on an approval. When the file is missing or Niwa can't read it, the rows show nothing more, and `/api/status` says why in the blog's `publish_state`.
 
@@ -26,7 +26,7 @@ Niwa only reads the blog, unless you give it a write key (below). It never edits
 
 Your own Stream also has the blog: each live post on its date, from its file name, as "posted to the blog", with its title and description. Each post waiting for its publish approval is there on its date too, the one the blog's prepare step gave it, as "waiting for approval". Drafts and posts being withdrawn aren't. In an older week the summary counts them.
 
-A live post's title links to the public blog when `NIWA_BLOG_PUBLIC_URL` is set: that address plus the post's `/blog/YYYY/<slug>/` ([settings](settings.md#your-blog)). Without it, and for a post that isn't live yet, the title links to its preview (`NIWA_BLOG_PREVIEW_URL`); without either, there's no link. Niwa works these entries out from the blog clone it already fetched: drawing the Stream adds no fetch.
+A live post's title links to the public blog when `NIWA_BLOG_PUBLIC_URL` is set: that address plus the post's address (its `permalink:`, else `/blog/YYYY/<slug>/`) ([settings](settings.md#your-blog)). Without it, and for a post that isn't live yet, the title links to its preview (`NIWA_BLOG_PREVIEW_URL`); without either, there's no link. Niwa works these entries out from the blog clone it already fetched: drawing the Stream adds no fetch.
 
 Only your own pages show them. The public garden's Stream, Gemini, Gopher and the feed never show anything from the blog.
 
@@ -35,7 +35,7 @@ Only your own pages show them. The public garden's Stream, Gemini, Gopher and th
 Niwa also shows where your notes and your posts link each other, on your own pages:
 
 - **Cited in the Blog**, on a note's page next to Linked From: the live posts that link the note. A post links a note when it has a link to the note's public garden page (`NIWA_GARDEN_URL` plus `/n/<note>`) or its Kura page (`NIWA_KURA_URL` plus `/n/<note>`), or a `[[wikilink]]` that finds the note the way the garden's own wikilinks do. Each post's title links as it does in the Stream.
-- **Linked from the garden**, on a post's row on the Blog tab: the published notes that link the post. A note links a post when it has a link that starts with `NIWA_BLOG_PUBLIC_URL` or `NIWA_BLOG_PREVIEW_URL` and goes on with the post's `/blog/YYYY/<slug>/`. Each note's title links to its page on the desk.
+- **Linked from the garden**, on a post's row on the Blog tab: the published notes that link the post. A note links a post when it has a link that starts with `NIWA_BLOG_PUBLIC_URL` or `NIWA_BLOG_PREVIEW_URL` and goes on with one of the post's addresses: its `permalink:` (else `/blog/YYYY/<slug>/`) or an old URL in its `redirect_from`, with or without the trailing `/`. Each note's title links to its page on the desk.
 
 Niwa works these out from what it already has, the blog clone's `main` and `publish` and the garden's notes, and again when either changes. It fetches nothing more for them and writes nothing.
 
