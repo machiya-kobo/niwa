@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md)
 
-A garden is short, focused posts that grow with small updates. Your vault is bigger and messier. Niwa has four small tools to bridge the two.
+A garden is short, focused posts that grow with small updates. Your vault is bigger and messier. Niwa has a few small tools to bridge the two.
 
 ## Keep posts short
 
@@ -37,6 +37,14 @@ More private notes.
 ## HTML in a note
 
 What the note's web page leaves out stays out everywhere (0.25.1). HTML comments, scripts, styles and forms, and link definitions nothing uses, don't reach Gemini, Gopher, search, the feed or a promoted draft. Gemini and Gopher show the text of other HTML without its tags. Code is shown as you wrote it. The scan still reads the whole section, comments included.
+
+## Images
+
+Every copy of an image that leaves your vault holds only the picture (0.26.0). That's on the web, the public garden, Gemini and Gopher, and in a draft you promote. The place, camera and time a phone writes into a photo, comments, thumbnails, and a motion clip after the picture are left out. The pixels, the colors and which way up the photo is stay as they are. An SVG keeps its drawing and loses metadata, scripts and links to other files. Your own pages show the same copy, and your vault's file never changes.
+
+Niwa doesn't show an image it can't clean: a damaged file, an SVG with HTML inside, one over 20 MB (5 MB for an SVG), or a format other than PNG, JPEG, GIF, WebP and SVG. The note stays published without the picture, and its page tells you which file and why. Save the image again as a PNG or JPEG.
+
+The scan doesn't read the picture, nor the text in an SVG, so look at what they show before you publish.
 
 ## Add short updates
 

@@ -20,7 +20,9 @@ import json
 import os
 import re
 import threading
+from urllib.parse import quote, unquote, urlsplit
 
+import images
 import sections
 import visible
 from vaultkit import _str
@@ -136,6 +138,10 @@ def deny_re(words):
     return re.compile(r"(?<![\w.-])(?:%s)(?![\w-])" % "|".join(re.escape(w) for w in words), re.I)
 
 
+IMG_RE = re.compile(r"<img\b[^>]*>")            # in vaultkit's clean HTML, where a value never has a bare > or "
+SRC_RE = re.compile(r'(?<=\ssrc=")[^"]*')
+
+
 class Garden(Vault):
     """The garden's view of the vault: vaultkit.Vault (index, wikilinks, rendering) over Niwa's own clone,
     re-indexed when `revision` (the synced commit, set by niwa.py) changes. `store` is Niwa's state (garden events,
@@ -159,25 +165,54 @@ class Garden(Vault):
         self.nogon = None
         self.konbini = None
         self._public_assets, self._public_assets_key = set(), None
+        self.images = images.Cleaned()       # the only copies of the vault's images any listener serves
+
+    def shown_images(self, note):
+        """The vault images a note's page shows (an ![[embed]] or a Markdown image, resolved the way rendering resolves
+        them): their paths, sorted."""
+        text, shown = self.visible(note).markdown, set()
+        for m in EMBED_RE.finditer(text):
+            if m.group(1).strip().lower().endswith(IMAGE_EXT):
+                shown.add(self.assets.get(os.path.basename(m.group(1).strip())))
+        for m in MDIMG_RE.finditer(text):
+            if not re.match(r"https?://", m.group(2)):
+                shown.add(self.assets.get(os.path.basename(m.group(2).replace("%20", " "))))
+        return sorted(shown - {None})
+
+    def picture(self, rel):
+        """images.Cleaned.look() for a vault image: (tag, "") or ("", why Niwa doesn't show it)."""
+        full = self.asset_path(rel)
+        return self.images.look(full) if full else ("", "the file can't be read")
+
+    def lost_images(self, note):
+        """[(file, why)] for the images a note names and nobody gets, for the owner's page."""
+        return [(rel, why) for rel in self.shown_images(note) for _, why in [self.picture(rel)] if why]
+
+    def render(self, note, base, retro=False, mode="garden", prefix="", remote_images="load"):
+        """vaultkit's, with the tag of its cleaned copy in each vault image's address, and without an image that has none."""
+        own = "%s%s/a/" % (base, prefix)
+
+        def image(m):
+            src = SRC_RE.search(m.group(0))
+            path = unquote(urlsplit(html.unescape(src.group(0))).path) if src else ""
+            if not path.startswith(own):
+                return m.group(0)
+            rel = path[len(own):]
+            tag, _ = self.picture(rel)
+            return SRC_RE.sub(lambda _: "%s%s?v=%s" % (own, quote(rel), tag), m.group(0), count=1) if tag else ""
+        return IMG_RE.sub(image, super().render(note, base, retro, mode, prefix, remote_images))
 
     def public_asset_path(self, rel):
-        """asset_path() for gemini and gopher: only an image a published note shows (an ![[embed]] or a Markdown image,
-        resolved the way rendering resolves them), never one that only private or unpublished notes use."""
+        """asset_path() for the public garden, gemini and gopher: only an image a published note shows, never one that
+        only private or unpublished notes use. What they send is its cleaned copy (self.images), never this file."""
         self.index()
         key = (self.key(), tuple(sorted(self.held)))      # an acknowledgement changes what is published, not the key
         if self._public_assets_key != key:
             shown = set()
             for n in self.notes.values():
-                if not n.published:
-                    continue
-                text = self.visible(n).markdown
-                for m in EMBED_RE.finditer(text):
-                    if m.group(1).strip().lower().endswith(IMAGE_EXT):
-                        shown.add(self.assets.get(os.path.basename(m.group(1).strip())))
-                for m in MDIMG_RE.finditer(text):
-                    if not re.match(r"https?://", m.group(2)):
-                        shown.add(self.assets.get(os.path.basename(m.group(2).replace("%20", " "))))
-            self._public_assets, self._public_assets_key = shown - {None}, key
+                if n.published:
+                    shown.update(self.shown_images(n))
+            self._public_assets, self._public_assets_key = shown, key
         return self.asset_path(rel) if rel in self._public_assets else None
 
     @property

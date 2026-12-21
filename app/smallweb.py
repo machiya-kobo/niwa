@@ -23,6 +23,7 @@ from urllib.parse import quote, unquote
 
 import garden as garden_module
 from capped import Capped
+from images import BadImage
 from links import URL_RE
 from vaultkit import websafe
 from garden import CALLOUT_RE, EMBED_RE, IMAGE_EXT, LINK_RE, MDIMG_RE, STAGES
@@ -75,7 +76,7 @@ def to_gemtext(garden, note):
             name = m.group(1).strip()
             if name.lower().endswith(IMAGE_EXT):
                 path = garden.assets.get(os.path.basename(name))
-                if path:
+                if path and garden.picture(path)[0]:           # no link to an image nobody gets
                     pending.append(("/a/" + quote(path), "image: " + name))
                 return "[image: %s]" % name
             return link_text(name, None, None)
@@ -320,8 +321,10 @@ class GeminiHandler(socketserver.StreamRequestHandler):
             full = g.public_asset_path(path[3:])
             mime = IMAGE_MIME.get(os.path.splitext(path)[1].lower())
             if full and mime:
-                with open(full, "rb") as f:
-                    return self.reply("20 " + mime, f.read())
+                try:
+                    return self.reply("20 " + mime, g.images.get(full)[0])       # the cleaned copy, or none
+                except (BadImage, OSError):
+                    pass
         return self.reply("51 not found")
 
     def reply(self, header, body=b""):
@@ -424,8 +427,10 @@ def gopher_handler(garden, timeline, host, port, allow=None):
             if sel.startswith("/a/"):
                 full = garden.public_asset_path(sel[3:])
                 if full:
-                    with open(full, "rb") as f:
-                        return self.send(f.read(), binary=True)
+                    try:
+                        return self.send(garden.images.get(full)[0], binary=True)    # the cleaned copy, or none
+                    except (BadImage, OSError):
+                        pass
             return self.send(menu([("3", "not found", "")]))
 
         def send(self, payload, text_mode=False, binary=False):

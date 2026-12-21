@@ -184,6 +184,10 @@ def note(ctx, base, g, n, cards, checks=None, cited=(), promote=None):
     if stuck:
         banner = ('<p class="preview"><b>Still public</b>: you unpublished this note %s, but a change made elsewhere put it '
                   'back, and Niwa can&rsquo;t unpublish it again: %s.</p>' % (e(relative(stuck[0])), e(stuck[1])))
+    if not public:
+        banner += "".join('<p class="preview"><b>Image not shown</b>: Niwa can&rsquo;t take the hidden data out of <code>%s</code>: '
+                          '%s. Nobody sees it here; save it again as a PNG or JPEG.</p>' % (e(rel), e(why))
+                          for rel, why in g.lost_images(n))
     sug = g.suggestions().get(n.rel) if not n.published and not public else None
     if sug:
         banner += '<p class="preview sugg-banner">Suggested%s%s</p>' % (

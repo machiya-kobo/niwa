@@ -41,6 +41,7 @@ import blogpublish  # noqa: E402
 import blogrefs  # noqa: E402
 import feed  # noqa: E402
 import gmodern  # noqa: E402
+import images  # noqa: E402
 import links as linkrot  # noqa: E402
 import shell  # noqa: E402
 import smallweb  # noqa: E402
@@ -672,15 +673,21 @@ def static_file(name, query):
 
 
 def asset_response(gpath, full):
-    """A vault image (/a/…) -> (body, type, headers): sandboxed, since a vault image is untrusted (a script in an SVG
-    opened as a page has no origin, no cookies and no way to post to Niwa; it never runs inside an <img>)."""
+    """A vault image (/a/…) at the path `full`, or None -> (status, body, type, headers): its cleaned copy without the
+    place, the camera and the rest (images.Cleaned), on the owner's pages too, and a 404 when it has none, never the
+    file itself. Sandboxed, since a vault image is untrusted (a script in an SVG opened as a page has no origin, no
+    cookies and no way to post to Niwa; it never runs inside an <img>)."""
     ctype = IMAGE_TYPES.get(os.path.splitext(gpath)[1].lower())
+    try:
+        body = garden.images.get(full)[0] if full and ctype else None
+    except (images.BadImage, OSError):
+        body = None
+    if body is None:
+        return 404, "not found\n", "text/plain", []
     private = gpath[3:].startswith(NO_STORE_DIRS)      # Archive/ attachments never stay on a device
-    with open(full, "rb") as f:
-        body = f.read()
     base = {k for k, _ in websafe.base_headers()}      # send() adds those to every response itself
     extra = [h for h in websafe.asset_headers(gpath) if h[0] != "Content-Type" and h[0] not in base]
-    return body, ctype, [("Cache-Control", "no-store" if private else "max-age=86400")] + extra
+    return 200, body, ctype, [("Cache-Control", "no-store" if private else "max-age=86400")] + extra
 
 
 def make_handler(listener):
@@ -1068,12 +1075,7 @@ def make_handler(listener):
                                                     linked=blog_refs().linked, public_error=BLOG_PUBLIC_ERROR),
                           headers=[NO_STORE])
             elif gpath.startswith("/a/"):
-                full = garden.asset_path(gpath[3:])
-                if full and IMAGE_TYPES.get(os.path.splitext(gpath)[1].lower()):
-                    body, ctype, headers = asset_response(gpath, full)
-                    self.send(200, body, ctype, headers=headers)
-                else:
-                    self.send(404, "not found\n", "text/plain")
+                self.send(*asset_response(gpath, garden.asset_path(gpath[3:])))
             else:
                 self.send(404, shell.not_found(ctx, gpath))
 
@@ -1429,11 +1431,7 @@ def make_public_handler():
                                      headers=[("Retry-After", "60"), ("Cache-Control", "no-store")])
                 return self.page(gmodern.search_page(ctx, "", garden, (query.get("q") or [""])[0]))
             if path.startswith("/a/"):
-                full = garden.public_asset_path(path[3:])      # only an image a published note shows
-                if full and IMAGE_TYPES.get(os.path.splitext(path)[1].lower()):
-                    body, ctype, headers = asset_response(path, full)
-                    return self.send(200, body, ctype, headers=headers)
-                return self.send(404, "not found\n", "text/plain")
+                return self.send(*asset_response(path, garden.public_asset_path(path[3:])))    # only a published note's
             return self.not_found(ctx, path)
 
     return PublicHandler

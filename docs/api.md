@@ -10,7 +10,8 @@
 
 The public garden (`NIWA_PUBLIC_PORT`) answers only `GET` and `HEAD` on `/`, `/n/…` (published notes; anything else
 is 404), `/t/…`, `/tags`, `/stream`, `/search` (60 a minute per address; behind a proxy every visitor shares the
-proxy's), `/random`, `/a/…` (images a published note shows), `/feed.xml`, `/robots.txt` and `/static/…`. Every
+proxy's), `/random`, `/a/…` (images a published note shows, without their hidden data; 404 for one
+Niwa can't clean), `/feed.xml`, `/robots.txt` and `/static/…`. Every
 other path is 404 and every other method 405. It reads no identity header or cookie and sets none.
 
 With an identity file (`MACHIYA_IDENTITY_FILE`), vaultkit's `signin` adds the first three (without one they answer 404):

@@ -39,7 +39,7 @@ import images as images_mod
 import visible
 from blogpublish import Refused
 
-MAX_IMAGE = 20 * 1024 * 1024
+MAX_IMAGE = images_mod.MAX
 MAX_NAME = 200           # bytes in the draft's file name: file systems stop at 255, and prepare puts the date before it
 TAG = re.compile(r"[a-z0-9-]+\Z")
 SIZE = re.compile(r"\d+(?:x\d+)?\Z")              # ![[file.png|300]], ![[file.png|300x200]]: a size, not alt text

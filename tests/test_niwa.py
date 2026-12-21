@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 import urllib.error
 import urllib.parse
@@ -3548,7 +3549,7 @@ class PublicGardenTest(unittest.TestCase):
             self.assertIn('<span class="remote-img" data-src="https://img.example.org/sea.png" data-alt="the sea">', body, label)
             self.assertIn('class="remote-img-load">Load image</button>', body, label)
             self.assertNotIn('<img src="https://img.example.org', body, label)         # nothing is fetched until the click
-            self.assertIn('<img src="/a/Notes/lantern.png"', body, label)              # the vault's own image is unchanged
+            self.assertRegex(body, r'<img src="/a/Notes/lantern\.png\?v=[0-9a-f]{12}" alt="lantern\.png">', label)   # the vault's own
         import smallweb
         gem = smallweb.to_gemtext(niwa.garden, niwa.garden.get("Notes/Pictures"))
         self.assertNotIn("Load image", gem)                                           # gemini and gopher are text, as they were
@@ -5949,6 +5950,152 @@ class ImagesTest(unittest.TestCase):
         self.bad(b'<!DOCTYPE svg [<!ENTITY a "b">]>' + svg(b"&a;"), "defines entities", "x.svg")
         self.bad(b"<svg/>", "isn't an SVG drawing", "x.svg")
         self.bad(svg(b""), "isn't a PNG, JPEG, GIF, WebP or SVG image", "x.png")
+
+
+    def test_a_file_made_to_be_slow_isnt(self):
+        """Anyone can ask for a published image: the work grows with the file's size, never with its square."""
+        part = lambda marker, body: b"\xff" + bytes([marker]) + struct.pack(">H", len(body) + 2) + body
+        start, scan = b"\xff\xd8" + part(0xC0, b"f" * 15), part(0xDA, b"s" * 10) + b"data"
+        filling = b"\xff" * 1000000
+        began = time.time()
+        self.assertEqual(self.clean(start + scan + filling + b"\xd9"), start + scan + b"\xff\xd9")
+        self.assertEqual(self.clean(start + scan + filling + b"\0\xff\xd9"), start + scan + filling + b"\0\xff\xd9")
+        self.assertEqual(self.clean(start + filling + scan + b"\xff\xd9"), start + scan + b"\xff\xd9")
+        self.assertLess(time.time() - began, 5)
+        self.bad(start + part(0xFE, b"") * 50001 + scan + b"\xff\xd9", "too many parts")
+        self.bad(png(0, *[png_part(b"tEXt")] * 50001), "too many parts")
+        self.bad(b"RIFF" + struct.pack("<I", 4 + 8 * 50001) + b"WEBP" + b"VP8L\0\0\0\0" * 50001, "too many parts")
+        self.bad(b" " * (5 * 1024 * 1024 + 1), "over 5 MB", "x.svg")
+        self.bad(png() + b" " * (20 * 1024 * 1024), "over 20 MB")
+
+    def test_the_cache_cleans_once_per_content_and_keeps_to_its_size(self):
+        import images
+        folder = tempfile.mkdtemp(dir=TMP)
+        paths = [os.path.join(folder, n) for n in ("a.png", "copy.png", "b.png", "bad.png")]
+        for path, data in zip(paths, (png(1), png(1), png(2), b"no image")):
+            with open(path, "wb") as f:
+                f.write(data)
+        cache = images.Cleaned()
+        with mock.patch.object(images, "clean", side_effect=images.clean) as clean:
+            for _ in range(3):
+                self.assertEqual(cache.get(paths[0]), cache.get(paths[1]))
+                self.assertEqual(cache.get(paths[2])[0], png(2))
+                with self.assertRaises(images.BadImage):
+                    cache.get(paths[3])
+                self.assertIn("isn't a PNG", cache.look(paths[3])[1])
+            self.assertEqual(clean.call_count, 3)                                       # a refusal is remembered too
+            with ThreadPoolExecutor(8) as pool:
+                other = images.Cleaned()
+                self.assertEqual(len(set(pool.map(other.get, [paths[0]] * 8))), 1)
+            self.assertEqual(clean.call_count, 4)
+        self.assertEqual(cache.look(os.path.join(folder, "gone.png")), ("", "the file can't be read"))
+        small = images.Cleaned(room=1000)                                               # room for one of them
+        for path in paths[:3] * 3:
+            small.get(path)
+            self.assertLessEqual(small.size, 1000)
+        self.assertEqual((len(small.kept), small.size), (1, len(png()) + 500))
+
+
+class ServedImagesTest(unittest.TestCase):
+    """0.26.0: every listener serves an image's cleaned copy or nothing; the vault's file stays as it is."""
+    PART = staticmethod(lambda marker, body: b"\xff" + bytes([marker]) + struct.pack(">H", len(body) + 2) + body)
+    PHOTO = (b"\xff\xd8" + PART(0xE1, b"Exif\0\0" + ImagesTest.TIFF) + PART(0xFE, b"by me") + PART(0xC0, b"f" * 15)
+             + PART(0xDA, b"s" * 10) + b"data\xff\xd9")
+    WANT = (b"\xff\xd8" + PART(0xE1, b"Exif\0\0" + ImagesTest.TURN) + PART(0xC0, b"f" * 15) + PART(0xDA, b"s" * 10)
+            + b"data\xff\xd9")
+
+    def setUp(self):
+        self.server = niwa.ThreadingHTTPServer(("127.0.0.1", 0), niwa.make_public_handler())
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.made = []
+        self.file("Notes/photo.jpg", self.PHOTO)
+        self.file("Notes/broken.jpg", self.PHOTO[:-9])
+        self.file("Notes/private.jpg", self.PHOTO)
+        self.made += [write_note("Notes/Photos.md", "---\ntitle: Photos\npublish: true\n---\nOne ![[photo.jpg]] two "
+                                 "![[broken.jpg]] three ![x](Notes/broken.jpg) end.\n"),
+                      write_note("Notes/Drawer.md", "---\ntitle: Drawer\n---\n![[private.jpg]]\n")]
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        for path in self.made:
+            os.remove(path)
+        niwa.garden.revision += "x"
+
+    def file(self, rel, data):
+        path = os.path.join(niwa.garden.root, rel)
+        with open(path, "wb") as f:
+            f.write(data)
+        if path not in self.made:
+            self.made.append(path)
+        return path
+
+    def web(self, path, owner=False):
+        """(status, headers, bytes) from the owner's listener or the public garden."""
+        import http.client
+        port = SERVER.server_address[1] if owner else self.server.server_address[1]
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.request("GET", path, headers={"Host": HOST, "Tailscale-User-Login": "owner@test"} if owner else {})
+        r = c.getresponse()
+        out = r.status, r.headers, r.read()
+        c.close()
+        return out
+
+    def everywhere(self, rel):
+        """What each listener sends for an image, its own framing taken off; None where it says there is none."""
+        import smallweb
+        out = {}
+        for name, owner in (("owner", True), ("public", False)):
+            status, _, body = self.web("/a/" + rel, owner)
+            self.assertIn(status, (200, 404))
+            out[name] = body if status == 200 else None
+        h = object.__new__(smallweb.GeminiHandler)
+        h.garden, h.timeline, h.request = niwa.garden, None, mock.Mock()
+        h.rfile, h.wfile = io.BytesIO(("gemini://garden.test/a/" + rel + "\r\n").encode()), io.BytesIO()
+        h.handle()
+        head, _, body = h.wfile.getvalue().partition(b"\r\n")
+        self.assertIn(head, (b"20 image/jpeg", b"51 not found"))
+        out["gemini"] = body if head.startswith(b"20") else None
+        said = SweepFixesTest.gopher("/a/" + rel).encode("latin-1")
+        out["gopher"] = None if said.startswith(b"3not found") else said
+        return out
+
+    def test_a_photo_leaves_without_its_place_on_every_listener(self):
+        self.assertIn(b"GPS HERE", self.PHOTO)
+        self.assertEqual(self.everywhere("Notes/photo.jpg"), dict.fromkeys(("owner", "public", "gemini", "gopher"), self.WANT))
+        with open(os.path.join(niwa.garden.root, "Notes/photo.jpg"), "rb") as f:
+            self.assertEqual(f.read(), self.PHOTO)                                      # the vault's file is never changed
+
+    def test_an_image_that_cant_be_cleaned_is_nowhere_and_the_owner_reads_why(self):
+        import smallweb
+        self.assertEqual(self.everywhere("Notes/broken.jpg"), dict.fromkeys(("owner", "public", "gemini", "gopher")))
+        self.assertTrue(niwa.garden.get("Notes/Photos").published)
+        for owner in (False, True):
+            page = self.web("/n/Notes/Photos", owner)[2].decode()
+            self.assertIn("three", page)
+            self.assertIn("/a/Notes/photo.jpg?v=", page)
+            self.assertNotIn('src="/a/Notes/broken.jpg', page)
+            self.assertEqual(page.count("<b>Image not shown</b>"), 1 if owner else 0)
+            self.assertEqual("out of <code>Notes/broken.jpg</code>: it is cut short or damaged." in page, owner)
+        text = smallweb.to_gemtext(niwa.garden, niwa.garden.get("Notes/Photos"))
+        self.assertIn("=> /a/Notes/photo.jpg image: photo.jpg", text)
+        self.assertNotIn("=> /a/Notes/broken.jpg", text)
+
+    def test_a_file_changed_after_it_was_cached(self):
+        address = lambda: re.search(r"/a/Notes/photo\.jpg\?v=\w+", self.web("/n/Notes/Photos")[2].decode()).group(0)
+        first = address()
+        self.assertEqual(self.web(first)[2], self.WANT)
+        self.assertEqual(address(), first)
+        self.file("Notes/photo.jpg", self.PHOTO.replace(b"data", b"DATA"))              # the same size, the same commit
+        self.assertEqual(self.everywhere("Notes/photo.jpg")["public"], self.WANT.replace(b"data", b"DATA"))
+        self.assertNotEqual(address(), first)                                           # so no cache answers with the old one
+        self.file("Notes/photo.jpg", self.PHOTO[:-9])
+        self.assertEqual(set(self.everywhere("Notes/photo.jpg").values()), {None})
+        self.assertNotIn("/a/Notes/photo.jpg", self.web("/n/Notes/Photos")[2].decode())
+
+    def test_an_unpublished_notes_image_is_still_the_owners(self):
+        self.assertEqual(self.everywhere("Notes/private.jpg"), {"owner": self.WANT, "public": None, "gemini": None, "gopher": None})
+        self.assertEqual(self.web("/a/Notes/private.jpg?v=1")[0], 404)
 
 
 class BlogPromoteTest(unittest.TestCase):
