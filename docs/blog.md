@@ -69,7 +69,7 @@ Press it and Niwa shows the files it would add and the draft's text, line by lin
 The draft holds only what the garden publishes of the note: its Garden section, and Updates if there are any. Niwa writes it the way a draft from your phone looks:
 
 - **Front matter:** `title`, `description` (the note's `summary`), an empty `category`, `tags` on one line, and `published: false`. Only lowercase tags made of letters, digits and dashes come along, so `topic/paper` doesn't. Prepare sets the date, slug and layout, and nothing in the draft names the note.
-- **Links:** a `[[wikilink]]` that names a live post on the blog stays a wikilink, `[[Post title]]`, which prepare turns into a link. Every other wikilink becomes its text: the garden is on your tailnet, and the blog refuses tailnet names.
+- **Links:** a `[[wikilink]]` that names a live post on the blog, by its title, its file name or its slug, becomes `[[<post file name>|<post title>]]`, such as `[[2026-12-16-choosing-washi|Choosing washi]]`: the form Obsidian writes and prepare turns into a link. Every other wikilink becomes its text: the garden is on your tailnet, and the blog refuses tailnet names.
 - **Images:** each becomes `![[file|alt]]`, with the note's alt text, or the file's name in plain words. Prepare moves it into `assets/` and strips its location data.
 - **The title:** a first line that is the note's title as a `#` heading is left out. The post's title is its heading.
 

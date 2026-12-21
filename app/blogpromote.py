@@ -11,7 +11,8 @@ as topic/x are dropped) and `published: false`. No date, slug, topic or layout, 
 the note, since every key prepare doesn't drop goes public.
 
 Its body is the note's published part (Garden.source() has already cut it down to the Garden section and Updates):
-  - a [[wikilink]] that names a live blog post becomes [[Post title]], which prepare resolves;
+  - a [[wikilink]] that names a live blog post (its title, its file's stem or its slug) becomes
+    [[<post file stem>|<post title>]], the form prepare resolves and Obsidian's autocomplete writes;
   - every other wikilink, and a non-image ![[embed]], becomes its plain display text (the garden is on the tailnet,
     and the blog refuses tailnet names);
   - each image, an ![[embed]] or a Markdown image of a vault file, becomes ![[file|alt]], with the note's own alt text
@@ -65,6 +66,11 @@ def tags_line(tags):
     return " ".join(out)
 
 
+def stem_of(post):
+    """A post's file name without its extension: what prepare resolves a [[wikilink]] by."""
+    return os.path.splitext(post.path.rsplit("/", 1)[-1])[0]
+
+
 def plain_words(name):
     """An image's alt text from its file name: the stem, dashes, underscores and dots as spaces."""
     words = re.sub(r"[-_.\s]+", " ", os.path.splitext(name)[0]).strip()
@@ -92,10 +98,12 @@ def build(note, garden, posts, deny=None):
     slug = blog_mod.slugify(title).strip("-")
     if not slug:
         raise Refused(409, "its title makes no file name for the draft")
-    live = {}
-    for p in posts:
-        if p.state == "live" and not re.search(r"[\]\[|#]", p.title):
-            live.setdefault(p.title.strip().lower(), p.title.strip())
+    live = {}               # a wikilink target, lowercased -> the live post's link: titles first, then stems and slugs
+    shown = [p for p in posts if p.state == "live" and not re.search(r"[\]\[|#]", p.title + p.path)]
+    for keys in (lambda p: [p.title], lambda p: [stem_of(p), p.slug]):
+        for p in shown:
+            for k in keys(p):
+                live.setdefault(k.strip().lower(), "[[%s|%s]]" % (stem_of(p), p.title.strip()))
     images, missing = {}, []
 
     def image(name, alt):
@@ -129,7 +137,7 @@ def build(note, garden, posts, deny=None):
         key = target.rstrip("\\").strip()
         key = (key[:-3] if key.lower().endswith(".md") else key).lower()
         post = live.get(key) or live.get(key.split("/")[-1])
-        return "[[%s]]" % post if post else label(target, alias)
+        return post or label(target, alias)
 
     body = FRONT_RE.sub("", note.text, count=1).strip("\n")
     first, _, rest = body.lstrip().partition("\n")

@@ -5218,7 +5218,7 @@ class BlogPromoteTest(unittest.TestCase):
              "### Weights\n\nKozo, gampi.\n\n## Private\n\nNever this.\n\n## Updates\n\n- 2026-12-01: Added the weights.\n")
     WANT = ("---\ntitle: \"Washi paper\"\ndescription: \"Which paper lets the \\\"light\\\" through.\"\ncategory:\n"
             "tags: washi kozo-paper paper\npublished: false\n---\n\n"
-            "Thin Kozo paper. See [[Choosing washi]], the paste and the frame. Held: Washi glue.\n\n"
+            "Thin Kozo paper. See [[2026-12-16-choosing-washi|Choosing washi]], the paste and the frame. Held: Washi glue.\n\n"
             "![[lantern.png|lantern]] ![[lantern.png|lantern]] ![[frame-photo_02.png|The frame, lit]] "
             "![[rice paper.png|Rice paper]] ![remote](https://example.com/x.png) Kozo\n\n"
             "### Weights\n\nKozo, gampi.\n\n## Updates\n\n- 2026-12-01: Added the weights.\n")
@@ -5312,6 +5312,31 @@ class BlogPromoteTest(unittest.TestCase):
         for gone in ("private intro", "Never this", "publish:", "summary", "Notes/", "garden", "date:", "slug:", "topic:",
                      "layout:", "[[Kozo", "[[Washi glue", "|300", "%20"):
             self.assertNotIn(gone, d.text, gone)
+
+    def test_a_wikilink_to_a_live_post_names_its_file(self):
+        """Machiya's blog contract at 7adb7a9: prepare resolves a post's wikilink by its file name under _posts/, so a
+        live post is written [[<file stem>|<title>]], found by its title, its stem or its slug; one with a permalink:
+        too. A held post, a draft and anything else become plain text."""
+        _, url = small_blog(tempfile.mkdtemp(dir=TMP), {
+            "_posts/2025/2025-01-23-Switching-to-Ghostty.md": b"---\ntitle: Switching to Ghostty\n---\nx\n",
+            "_posts/2007/2007-05-01-old-notes.html":
+                b"---\ntitle: \"Old notes\"\npermalink: /2007/old-notes\n---\n<p>x</p>\n",
+            "_posts/2026/2026-12-02-held.md": b"---\ntitle: Held one\npublished: false\n---\nx\n",
+            "_posts/2026/2026-12-03-odd.md": b"---\ntitle: \"A | B\"\n---\nx\n",
+            "_drafts/A draft.md": b"---\ntitle: A draft\n---\nx\n"})
+        small = self.bm.BlogRepo(url, os.path.join(self.dir, "links-clone.git"))
+        self.assertTrue(small.sync(), small.error)
+        self.made.append(write_note("Notes/Links.md", "---\ntitle: Links\npublish: true\n---\n"
+                                    "[[Switching to Ghostty]], [[switching to ghostty|my switch]], "
+                                    "[[2025-01-23-Switching-to-Ghostty]], [[Switching-to-Ghostty#Why]], "
+                                    "[[Blog/2025-01-23-Switching-to-Ghostty.md]], [[Old notes]], [[2007-05-01-old-notes]], "
+                                    "[[Held one]], [[A draft]], [[A | B]], [[Live]].\n"))
+        text = self.bpr.build(self.note("Notes/Links"), niwa.garden, small.posts()).text
+        ghostty = "[[2025-01-23-Switching-to-Ghostty|Switching to Ghostty]]"
+        self.assertEqual(text.split("---\n\n", 1)[1], ", ".join([ghostty] * 5 + [
+            "[[2007-05-01-old-notes|Old notes]]"] * 2 + ["Held one", "A draft", "B", "[[2026-11-02-live|Live]]"]) + ".\n")
+        self.assertEqual(self.bm.classify("_posts/2007/2007-05-01-old-notes.html", "---\npermalink: /2007/old-notes\n---\n",
+                                          True).url, "/2007/old-notes")         # the permalink: its URL, not its link
 
     def test_a_whole_note_its_title_heading_and_its_slug(self):
         self.made.append(write_note("Notes/Paper glue.md", "---\ntitle: \"Paper & Glue: notes!\"\npublish: true\n"
