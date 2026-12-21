@@ -3061,6 +3061,49 @@ class GardenPostsTest(unittest.TestCase):
         for rule in ("B\n\n---\n\nC", "- B\n---\nC", "| B |\n|---|\n| C |", "> B\n---\nC", "<!-- B -->\n---\nC", "***\nC"):
             self.assertEqual(g.excerpt("## Garden\n%s\n" % rule), rule + "\n")                          # a line, not a heading
 
+    def test_a_section_ends_wherever_commonmark_sees_a_heading(self):
+        """0.26.0: whatever the lines above the heading look like."""
+        import garden as g
+        note = "Private one.\n\n## Garden\n\nPublic.\n\n%s\n\nPrivate two.\n"
+        for before in ("<b>Bold</b> text", "| a cell", "| a | b", "[x]: not a definition", "[x]: https://a.example/", "[x]:", "<br> x",
+                       "Text", "Two\nlines", "#tag", "`code`", "&amp;", "\\# x"):
+            for name in ("Private", "Private\n---", "Private\n==="):
+                body = note % ("%s\n%s" % (before, "## " + name if "\n" not in name else name))
+                part, why = g.sections.cut(body)
+                self.assertEqual(why, "", body)
+                self.assertIn("Public.", part)
+                self.assertNotIn("Private", part, body)
+        for block in ("<pre>\n```\n</pre>", "<!--\n```\n-->", "<!-- ``` -->", "<pre>\n# x\n~~~\n</pre>", "<div>\n```\n</div>", "- a\n\n  b\n- c",
+                      "> a\n> - b", "| a | b |\n|---|---|\n| c | d |", "<style>\n```\n</style>", "1. a\n   - b\n\n         code", "> ```\n> x"):
+            for heading in ("## Private", "Private\n---", " ## Private ##", "##"):
+                body = note % (block + "\n\n" + heading)
+                part, why = g.sections.cut(body)
+                self.assertTrue(why or "Public." in part and "Private" not in part, body)
+                if "<div>" not in block and "<style>" not in block:
+                    self.assertEqual(why, "", body)
+
+    def test_a_section_the_page_or_another_reader_would_end_elsewhere_is_held(self):
+        import garden as g
+        note = "Private one.\n\n## Garden\n\nPublic.\n\n%s\n\n## Notes\n\nPrivate two.\n"
+        for block, why in (("- ```\n  code\nplain text", "the code block that starts on line 7 never closes, or closes outside its list"),
+                           ("- a\n  ```\ntext\n  ```", "the code block that starts on line 8 never closes, or closes outside its list"),
+                           ("1. <pre>\n   x\ntext", "the HTML that starts on line 7 never closes, or closes outside its list"),
+                           ("<!-- never closed", "the HTML that starts on line 7 never closes"),
+                           ("- [x]: https://a.example/\ntext", "the link definition in a list or quote on line 7 runs into the text below it"),
+                           ("> a\n<b>\ntext", "the HTML on line 8 runs into the list or quote above it"),
+                           ("| a | b |\n|---|---|\n| c | d |\n---", "the table that starts on line 7 runs into a line of dashes"),
+                           ("##Private", "the page shows line 7 as a heading and Obsidian doesn't"),
+                           ("<h2>Private</h2>", "the page shows line 7 as a heading and Obsidian doesn't")):
+            part, reason = g.sections.cut(note % block)
+            self.assertEqual(part, None, block)
+            self.assertTrue(reason.startswith(why), (block, reason))
+        for block in ("#tag and #more", "- item\n---", "> quote\n---", "### Below\n\n<h3>Below</h3>", "```sh\n# code\n```", "- a\n\n  ```\n  # code\n  ```"):
+            self.assertEqual(g.sections.cut(note % block), ("Public.\n\n%s\n" % block, ""), block)
+        with mock.patch.object(g.sections, "page_headings", lambda body: ({}, 7)):      # the page has no such heading
+            self.assertIn("the page doesn't show the Garden heading on line 3", g.sections.cut(note % "x")[1])
+        with mock.patch.object(g.sections, "page_headings", lambda body: ({2: 2}, 2)):
+            self.assertIn("a heading Niwa can't find", g.sections.cut(note % "x")[1])
+
     def test_a_note_whose_garden_section_isnt_certain_is_held(self):
         """0.25.1: a heading that only looks like Garden, or a code block that never closes, holds the note, with the
         reason and no way to publish it anyway."""

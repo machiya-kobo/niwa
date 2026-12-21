@@ -1,27 +1,52 @@
 """The part of a note the garden publishes: the section under its Garden heading, plus Updates (docs/writing.md).
 
-cut() reads the note's block structure the way CommonMark (and Obsidian) does, as far as it decides where a section
-starts and ends: code fences with their character, length and closing rule, list items and what is indented under them,
-indented code, and both kinds of heading ("## Name" and an underlined line). Only "## Garden", at the start of its
-line and outside code, starts the section. When the note looks as if it has a Garden section that cut() can't be sure
-of, it says why, and garden.py holds the note: publishing it whole could publish what the author kept outside.
+cut() reads the note's blocks as CommonMark (and Obsidian) does, as far as they decide where a section starts and ends:
+quotes and list items with what belongs to them, paragraphs and the lines that go on with them, code fences, indented
+code, HTML blocks, and both kinds of heading ("## Name" and an underlined line). Only "## Garden", at the start of its
+line and outside all of those, starts the section. When the note looks as if it has a Garden section that cut() can't be
+sure of, it says why, and garden.py holds the note: publishing it could publish what the author kept outside.
+
+The page itself is a second opinion, since it comes from another reader (Python-Markdown): a heading it shows inside the
+section, where cut() saw none, holds the note too (page_headings).
 """
+import functools
 import itertools
 import re
+from html.parser import HTMLParser
 
+import visible
 from vaultkit.front import FRONT_RE
 
-HEADING = re.compile(r"^(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$")
-BARE = re.compile(r"(#{1,6})[ \t]*$")                                  # a heading with no name still ends a section
+HASHES = re.compile(r"(#{1,6})(?: |$)")
 FENCE = re.compile(r"(`{3,})[^`]*$|(~{3,})")                            # a backtick fence has no backtick after it
-CLOSE = re.compile(r"[ \t]*(`{3,}|~{3,})[ \t]*$")
-ITEM = re.compile(r"(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)")
-RULE = re.compile(r"([-*_])[ \t]*(?:\1[ \t]*){2,}$")
-UNDERLINE = re.compile(r"(=+|-+)[ \t]*$")
+ITEM = re.compile(r"([-*+]|(\d{1,9})[.)])( +|$)")
+RULE = re.compile(r"([-*_])[ ]*(?:\1[ ]*){2,}$")
+UNDERLINE = re.compile(r"(=+|-+)$")
+ROW = re.compile(r"\|?[ ]*:?-+:?[ ]*(?:\|[ ]*:?-+:?[ ]*)*\|?$")          # the dashes under a table's first row
 NO_SPACE = re.compile(r"#{2,6}[^\s#]|#{1,6}[^\S \t]")                   # "##Garden"; "#garden" alone is a tag
+# What the page shows as a heading and nobody takes for one: "#tag", and "- item" or "> quote" over a rule
+PLAIN = re.compile(r"\s*(?:#[^\s#]|>|(?:[-*+]|\d{1,9}[.)])\s)")
 HTML_HEAD = re.compile(r"<h[1-6][^>]*>(.*?)</h[1-6]\s*>", re.I)
-NOT_TEXT = re.compile(r"<|\||\[[^\]]*\]:")                              # HTML, a table, a link definition
 COMMENT = re.compile(r"<!--.*?-->", re.S)
+# A link definition on one line, the plain ones only: a paragraph of nothing else is no text, so a line under it
+# underlines nothing. One this doesn't know counts as text, and so as a heading, which only ends a section early
+DEFINITION = re.compile(r"\[(?!\s*\])(?:[^\[\]\\]|\\.)+\]:[ ]*(?:<[^<>\\]*>|[^\s<>()\\]+)"
+                        r"(?:[ ]+(?:\"[^\"\\]*\"|'[^'\\]*'|\([^()\\]*\)))?$")
+
+DEFINED = re.compile(r"\[(?:[^\[\]\\]|\\.)+\]:")
+
+# CommonMark's HTML blocks: how each starts, and what ends it (None: an empty line)
+BLOCK_TAGS = ("address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|"
+              "fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|"
+              "menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|"
+              "track|ul")
+ATTRS = r"(?:\s+[a-z_:][\w:.-]*(?:\s*=\s*(?:[^\s\"'=<>`]+|'[^']*'|\"[^\"]*\"))?)*"
+HTML = [(re.compile(start, re.I), end and re.compile(end, re.I)) for start, end in (
+    (r"<(?:script|pre|style|textarea)(?:\s|>|$)", r"</(?:script|pre|style|textarea)>"),
+    (r"<!--", r"-->"), (r"<\?", r"\?>"), (r"<!\[CDATA\[", r"\]\]>"), (r"<![a-z]", r">"),
+    (r"</?(?:%s)(?:\s|/?>|$)" % BLOCK_TAGS, None))]
+CLOSER = re.compile(r"</(?:script|pre|style|textarea)>", re.I)
+HTML_ALONE = re.compile(r"(?:<[a-z][a-z0-9-]*%s\s*/?>|</[a-z][a-z0-9-]*\s*>)$" % ATTRS, re.I)      # and not after a paragraph's text
 
 
 def garden_like(name):
@@ -30,119 +55,261 @@ def garden_like(name):
     return re.sub(r"[\W_]+", "", name).lower() == "garden"
 
 
-def width(line):
-    line = line.expandtabs(4)
-    return len(line) - len(line.lstrip(" "))
+def hash_heading(text):
+    """(level, name) of a "## Name" or "## Name ##" line, else None. One with no name still ends a section."""
+    m = HASHES.match(text)
+    if not m:
+        return None
+    name = text[m.end():].strip()
+    bare = name.rstrip("#")
+    return len(m.group(1)), bare.rstrip() if not bare or bare[-1] in " \t" else name
+
+
+def spaces(line, at):
+    return len(line) - at - len(line[at:].lstrip(" "))
 
 
 class Outline:
     """The headings of a note's lines, and what is in doubt: marks [(line, level, name, whether it is "## Name" at the
-    start of its line)], odd (the line of the first Garden heading written another way, or None) and broken (the line
-    of a code fence that never closes, or whose end depends on who reads it, or None)."""
+    start of its line)], odd (the line of the first Garden heading written another way, or None), comment (the line of a
+    Garden heading in an HTML comment, or None) and broken ((the line, what is wrong there) for a block whose end
+    depends on who reads it, or None).
+
+    CommonMark's own algorithm, a line at a time: which open quotes and list items the line belongs to, then which
+    blocks it starts, then whether its text goes on with the open paragraph."""
 
     def __init__(self, lines):
-        self.lines, self.marks, self.odd, self.broken = lines, [], None, None
-        self.items = []              # the open list items: the column their content starts at
-        self.para = None             # (first line, column) of the open paragraph
-        fence, blank = None, True
+        self.lines, self.marks, self.odd, self.comment, self.broken = lines, [], None, None, None
+        self.boxes = []              # the open quotes and list items: [how far a line must be indented (None: a quote), empty?]
+        self.para = None             # the open paragraph: (its first line, the texts of its lines)
+        self.code = None             # the open code fence: (character, length, first line)
+        self.html = None             # the open HTML block: (what ends it, first line)
         for i, line in enumerate(lines):
-            if fence:
-                fence = self.in_fence(line, fence)
-            elif not line.strip():
-                self.para, blank = None, True
+            self.read(i, line.expandtabs(4).rstrip(" \r"))
+        self.leave()
+
+    # -- one line ------------------------------------------------------------------------------------------------------
+
+    def read(self, i, line):
+        at, depth = self.follow(line)
+        inside = depth == len(self.boxes)
+        if self.code or self.html:
+            if inside:
+                return self.go_on(i, line, at)
+            self.leave(self.boxes[depth][0] is None)
+        gap = spaces(line, at)
+        started = False                            # a quote or list item on this line
+        while at + gap < len(line):
+            rest = line[at + gap:]
+            if gap >= 4:
+                if self.para is None:
+                    return self.close(depth)       # indented code
+                if not inside:
+                    self.doubt(i, "the indented line %d runs into the list or quote above it")
+                break
+            if rest[0] == ">":
+                self.close(depth)
+                at += gap + 1
+                at += line[at:at + 1] == " "
+                self.boxes.append([None, True])
+                depth, started, gap = depth + 1, True, spaces(line, at)
                 continue
-            else:
-                fence = self.block(i, line, blank)
-            blank = False
-        if fence:
-            self.doubt(fence[3])
-
-    def in_fence(self, line, fence):
-        char, length, column, start = fence
-        m = CLOSE.match(line)
-        if m and m.group(1)[0] == char and len(m.group(1)) >= length and width(line) <= column + 3:
-            if width(line) < column:               # outside its list: another reader starts a new block here
-                self.doubt(start)
-            return None
-        if line.strip() and width(line) < column and HEADING.match(line.lstrip()):
-            self.doubt(start)
-        return fence
-
-    def block(self, i, line, blank):
-        """Read one line outside a fence. -> the fence it opens, or None."""
-        at, rest = width(line), line.lstrip()
-        if blank or ITEM.match(rest) or FENCE.match(rest) or HEADING.match(rest) or BARE.match(rest) or rest[0] == ">":
-            while self.items and self.items[-1] > at:
-                self.items.pop()                   # a line left of an item ends it; plain text may still belong to it
-        column = self.items[-1] if self.items else 0
-        if at - column >= 4:
-            if self.para is not None:              # it goes on with the paragraph above, whatever it looks like
-                self.check(i, rest)
-            return None                            # else indented code
-        if self.para is not None and at >= self.para[1]:
-            m = UNDERLINE.match(rest)
+            found = hash_heading(rest)
+            if found:
+                self.close(depth)
+                return self.heading(i, *found, self.lines[i][:1] == "#")
+            m = FENCE.match(rest)
             if m:
-                return self.underlined(i, 1 if rest[0] == "=" else 2)
-        if RULE.match(rest):
-            self.para = None
-            return None
-        m = ITEM.match(rest)
-        while m:
-            at += len(m.group(0).expandtabs(4))
-            self.items.append(at)
-            self.para, rest = None, rest[m.end():]
+                self.close(depth)
+                run = m.group(1) or m.group(2)
+                self.code = run[0], len(run), i
+                return None
+            if rest[0] == "<":
+                end = next((end for start, end in HTML if start.match(rest)),
+                           None if self.para is None and HTML_ALONE.match(rest) else False)
+                if end is not False:
+                    self.close(depth)
+                    self.html = end, i
+                    return self.go_on(i, line, at)
+                if HTML_ALONE.match(rest) and (not inside or CLOSER.match(rest) or DEFINED.match(" ".join(self.para[1]))):
+                    self.doubt(i, "the HTML on line %d runs into the text above it")
+            here = self.para if inside and not started else None      # a paragraph this line is the next line of
+            if here and UNDERLINE.match(rest) and self.underlined(1 if rest[0] == "=" else 2):
+                return None
+            if RULE.match(rest):
+                return self.close(depth)
             m = ITEM.match(rest)
-        m = FENCE.match(rest)
-        if m:
-            run = m.group(1) or m.group(2)
-            self.para = None
-            return run[0], len(run), self.items[-1] if self.items else 0, i
-        m = HEADING.match(rest) or BARE.match(rest)
-        if m:
-            name = m.group(2).strip().lower() if m.re is HEADING else ""
-            own = rest == line
-            if not self.items:
-                self.marks.append((i, len(m.group(1)), name, own))
-            if garden_like(name) and not (own and (name == "garden" or self.is_title(i, m.group(1)))):
-                self.note(i)
-            self.para = None
-            return None
-        self.check(i, rest)
-        if NOT_TEXT.match(rest) or rest[:1] in (">", ""):
-            self.para = None
-        elif self.para is None:
-            self.para = (i, self.items[-1] if self.items else 0)
-        return None
+            if not m or here and (m.end() == len(rest) or m.group(2) and int(m.group(2)) != 1):
+                break
+            self.close(depth)
+            pad = len(m.group(3))
+            step = gap + len(m.group(1)) + (pad if 1 <= pad <= 4 else 1)
+            at += step
+            self.boxes.append([step, True])
+            depth, started, gap = depth + 1, True, spaces(line, at)
+        text = line[at + gap:]
+        if not text:
+            return self.close(depth, block=False)
+        if self.para is None:
+            self.close(depth)
+            self.para = i, []
+        elif not inside and DEFINED.match(" ".join(self.para[1])):
+            self.doubt(self.para[0], "the link definition in a list or quote on line %d runs into the text below it")
+        self.para[1].append(text)                  # a line that starts nothing goes on with the paragraph, wherever it is
+        self.check(i, text)
 
-    def underlined(self, i, level):
-        first, column = self.para
-        name = " ".join(l.strip() for l in self.lines[first:i])
-        if garden_like(name) or garden_like(self.lines[i - 1]):
-            self.note(i - 1)
-        if not column:
+    def follow(self, line):
+        """(where the line's own text starts, how many of the open quotes and list items it is in)."""
+        at = 0
+        for depth, (step, empty) in enumerate(self.boxes):
+            gap = spaces(line, at)
+            if step is None:
+                if gap > 3 or line[at + gap:at + gap + 1] != ">":
+                    return at, depth
+                at += gap + 1
+                at += line[at:at + 1] == " "
+            elif at + gap >= len(line):            # an empty line belongs to the item, unless there is nothing in it yet
+                if empty:
+                    return at, depth
+            elif gap >= step:
+                at += step
+            else:
+                return at, depth
+        return at, len(self.boxes)
+
+    def go_on(self, i, line, at):
+        """A line of the open code fence or HTML block."""
+        text = line[at:].lstrip(" ")
+        if self.code:
+            char, length, _ = self.code
+            if spaces(line, at) <= 3 and len(text) >= length and not text.strip(char):
+                self.code = None
+            return
+        end, first = self.html
+        found = hash_heading(text)
+        if self.comment is None and end is HTML[1][1] and found and garden_like(found[1]):
+            self.comment = i
+        self.check(i, text)
+        if not text if end is None else end.search(text):
+            self.html = None
+
+    # -- blocks --------------------------------------------------------------------------------------------------------
+
+    def close(self, depth, block=True):
+        """Ends the paragraph, and the quotes and list items the line isn't in. block: another block starts there."""
+        del self.boxes[depth:]
+        self.para = None
+        if block and self.boxes:
+            self.boxes[-1][1] = False
+
+    def leave(self, quote=False):
+        """Ends a code fence or an HTML block nothing closed: readers don't agree on where, but at the end of a quote."""
+        if self.code and not quote:
+            self.doubt(self.code[2], "the code block that starts on line %d never closes, or closes outside its list")
+        elif self.html and self.html[0] and not quote:
+            self.doubt(self.html[1], "the HTML that starts on line %d never closes, or closes outside its list")
+        self.code = self.html = None
+
+    def heading(self, i, level, name, own):
+        if not self.boxes:
+            self.marks.append((i, level, name.lower(), own))
+        if garden_like(name) and (self.boxes or not (own and (name.lower() == "garden" or self.is_title(i, level)))):
+            self.note(i)
+
+    def underlined(self, level):
+        """A line of = or - under a paragraph makes it a heading. -> False when it has no text: only link definitions."""
+        first, texts = self.para
+        if len(texts) > 1 and "|" in texts[0] and ROW.match(texts[1]):
+            self.doubt(first, "the table that starts on line %d runs into a line of dashes")
+        texts = list(itertools.dropwhile(DEFINITION.match, texts))
+        if not texts:
+            self.doubt(first, "the link definition on line %d has a line of dashes right under it")
+            return False
+        name = " ".join(texts)
+        if garden_like(name) or garden_like(texts[-1]):
+            self.note(first + len(self.para[1]) - 1)
+        if not self.boxes:
             self.marks.append((first, level, name.lower(), False))
         self.para = None
+        return True
 
     def check(self, i, rest):
         """A line that isn't a heading to cut(): is it a Garden heading to its author?"""
         rest = rest.lstrip("> \t") if rest[:1] == ">" else rest
-        m = HEADING.match(rest)
+        found = hash_heading(rest)
         html = HTML_HEAD.match(rest)
-        if m and garden_like(m.group(2)) or html and garden_like(html.group(1)) or \
+        if found and garden_like(found[1]) or html and garden_like(html.group(1)) or \
                 NO_SPACE.match(rest) and garden_like(rest):
             self.note(i)
 
-    def is_title(self, i, hashes):
-        return hashes == "#" and not any(l.strip() for l in self.lines[:i])
+    def is_title(self, i, level):
+        return level == 1 and not any(l.strip() for l in self.lines[:i])
 
-    def doubt(self, i):
+    def doubt(self, i, why):
         if self.broken is None:
-            self.broken = i
+            self.broken = i, why
 
     def note(self, i):
         if self.odd is None:
             self.odd = i
 
+
+# -- the page's own headings -------------------------------------------------------------------------------------------
+
+class _Headings(HTMLParser):
+    """The headings of a rendered page that aren't in a list, a quote or a table: [(level, text)]."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.found, self.level, self.nested = [], 0, 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("li", "blockquote", "dd", "td", "th"):
+            self.nested += 1
+        elif re.fullmatch("h[1-6]", tag) and not self.nested:
+            self.level = int(tag[1])
+            self.found.append((self.level, ""))
+
+    def handle_endtag(self, tag):
+        if tag in ("li", "blockquote", "dd", "td", "th"):
+            self.nested = max(0, self.nested - 1)
+        elif re.fullmatch("h[1-6]", tag):
+            self.level = 0
+
+    def handle_data(self, data):
+        if self.level:
+            self.found[-1] = self.level, self.found[-1][1] + data
+
+
+@functools.lru_cache(maxsize=256)
+def page_headings(body):
+    """({line: level} for the headings the note's page shows, the level of the highest whose line isn't known, or 7).
+    The page is rendered as it always is, with a marker on each line that could be a heading."""
+    lines = body.split("\n")
+    out = list(lines)
+    for i, line in enumerate(lines):
+        text = line.strip()
+        under = lines[i + 1].strip(" \t\r>") if i + 1 < len(lines) else ""
+        if re.search(r"</h[1-6]", line, re.I):
+            out[i] = re.sub(r"(?=</h[1-6])", visible.MARK % i, line, flags=re.I)
+        elif "#" in line and re.match(r"[\s>*+\d.)-]*#", line) or \
+                text and UNDERLINE.match(under) and not (FENCE.match(text) or RULE.match(text) or UNDERLINE.match(text)
+                                                       or COMMENT.fullmatch(text)):
+            out[i] = line.rstrip() + " " + visible.MARK % i
+    page = _Headings()
+    page.feed(visible.page_html("\n".join(out)))
+    page.close()
+    shown, lost = {}, 7
+    for level, text in page.found:
+        at = [int(n) for n in visible.MARKED.findall(text)]
+        for i in at:
+            shown[i] = level
+        if not at:
+            lost = min(lost, level)
+    return shown, lost
+
+
+# -- the section -------------------------------------------------------------------------------------------------------
 
 def cut(text):
     """(the part of a note the garden publishes, why it can't tell). The part is the note's frontmatter, the section
@@ -156,23 +323,37 @@ def cut(text):
     lines = body.split("\n")
     out = Outline(lines)
     line_no = lambda i: head.count("\n") + i + 1
+    if out.comment is not None:
+        return None, "the Garden heading on line %d is inside an HTML comment" % line_no(out.comment)
     if out.odd is not None:
         return None, ('line %d looks like a Garden heading, but only one written as "## Garden", at the start of its '
                       'line, starts the section' % line_no(out.odd))
-    if out.broken is not None and any(garden_like(re.sub(r"^[\s>#*+-]+", "", l)) for l in lines):
-        return None, ("the code block that starts on line %d never closes, or closes outside its list, so where the "
-                      "Garden section starts and ends isn't certain" % line_no(out.broken))
+    if not any(garden_like(re.sub(r"^[\s>#*+-]+", "", l)) for l in lines):
+        return None, ""
+    if out.broken is not None:
+        return None, out.broken[1] % line_no(out.broken[0]) + ", so where the Garden section starts and ends isn't certain"
     if not any(own and name == "garden" for _, _, name, own in out.marks):
         return None, ""
     hidden = [m.span() for m in COMMENT.finditer(body)]
     starts = [0] + list(itertools.accumulate(len(l) + 1 for l in lines))
+    known = {i for i, _, _, _ in out.marks}
+    shown, lost = page_headings(body)
     parts, covered = [], 0
     for k, (i, level, name, own) in enumerate(out.marks):
         if not own or name not in ("garden", "updates") or i < covered:
             continue                              # not ours, or already inside a section we took
         if any(a < starts[i] < b for a, b in hidden):
             return None, "the %s heading on line %d is inside an HTML comment" % (name.capitalize(), line_no(i))
+        if i not in shown:
+            return None, "the page doesn't show the %s heading on line %d as a heading" % (name.capitalize(), line_no(i))
         end = next((j for j, lv, _, _ in out.marks[k + 1:] if lv <= level), len(lines))
+        for j in sorted(shown):
+            if i < j < end and shown[j] <= level and j not in known and not PLAIN.match(lines[j]):
+                return None, ("the page shows line %d as a heading and Obsidian doesn't, so where the %s section ends "
+                              "isn't certain" % (line_no(j), name.capitalize()))
+        if lost <= level:
+            return None, "the page shows a heading Niwa can't find in the note, so where the %s section ends isn't certain" % (
+                name.capitalize())
         parts.append("\n".join(lines[i + 1 if name == "garden" else i:end]).strip())
         covered = end
     return head + "\n\n".join(p for p in parts if p) + "\n", ""

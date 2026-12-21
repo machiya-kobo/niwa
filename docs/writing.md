@@ -32,6 +32,7 @@ More private notes.
 - The section runs to the next heading of the same level or above, a name underlined with `===` or `---` included. A heading inside a code block doesn't count.
 - A note with no `Garden` heading publishes whole.
 - Only `## Garden`, at the start of its line, starts the section (any number of `#`). When something else looks like that heading (indented, underlined, in bold, in a list or a quote, inside an HTML comment), or a code block never closes in a note that has one, Niwa can't be sure what you meant to share. It holds the note back and its page says which line to fix. There is no "publish anyway" for that.
+- Niwa also holds the note when the page it makes would show another heading that ends the section, one that Obsidian doesn't (0.26.0): `##Private` without the space, or an HTML `<h2>`.
 - The note's page shows how much it publishes: "excerpt, 240 of 3,100 words".
 
 ## HTML in a note

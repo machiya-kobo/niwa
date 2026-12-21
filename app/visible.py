@@ -69,11 +69,15 @@ class _Text(HTMLParser):
         self.out.append(data)
 
 
+def page_html(markdown):
+    # The front matter is off already, and this empty one keeps a body that starts with "---" from losing its own.
+    return _Page().render(Note("x.md", {}, "---\n\n---\n" + markdown), "")
+
+
 def page_text(markdown):
     """The text of the page rendered from this Markdown, a line per block."""
     p = _Text()
-    # The front matter is off already, and this empty one keeps a body that starts with "---" from losing its own.
-    p.feed(_Page().render(Note("x.md", {}, "---\n\n---\n" + markdown), ""))
+    p.feed(page_html(markdown))
     p.close()
     return "".join(p.out)
 
