@@ -28,4 +28,6 @@ them in the garden's events; without it an event says `api`, never `web`.
 
 Publishing, unpublishing and staging edit the note's front matter, and Niwa reads the edit back before it writes it
 (0.25.1). When it wouldn't do exactly what was asked (two `publish` lines, a quoted key, a note that isn't UTF-8), nothing
-is written and the answer, 409 or 422, says what to fix. Unpublishing works on a note whose body isn't UTF-8.
+is written and the answer, 409 or 422, says what to fix. Unpublishing works on a note whose body isn't UTF-8. Niwa remembers an
+Unpublish until the vault's remote has it (0.26.0): when a change made elsewhere at the same time undoes it, or the note
+moved, Niwa makes it again, and when it can't, the desk and the note's page say the note is still public, and why.

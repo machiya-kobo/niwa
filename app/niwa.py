@@ -600,7 +600,16 @@ def blog_link_worker(first_delay=120, every=3600):
         time.sleep(every)
 
 
+def settle():
+    """An Unpublish that a pull undid is made again (Writer.settle); a failure never stops the sync."""
+    try:
+        writer.settle()
+    except Exception as err:
+        print("niwa: checking the unpublished notes failed: %s" % err, file=sys.stderr, flush=True)
+
+
 def on_pull(head):
+    settle()                    # before the garden reads the pulled notes, so one that came back is never served
     garden.revision = head
     try:
         garden.index()      # here, in the sync thread: the first visitor after a pull doesn't wait for the re-index
@@ -610,7 +619,15 @@ def on_pull(head):
 
 class NoteSync(GitSync):
     """vaultkit's GitSync, with a conflicting edit's files read by their bytes: line ends kept, and a note that isn't
-    UTF-8 left as upstream has it (logged) instead of failing every pull."""
+    UTF-8 left as upstream has it (logged) instead of failing every pull. Every pull also checks the Unpublishes that
+    upstream didn't have yet (settle)."""
+
+    def pull(self):
+        with self.lock:
+            done = super().pull()
+            if done:
+                settle()
+            return done
 
     def blob(self, rev, rel):
         r = subprocess.run(["git", "-C", self.repo, "show", "%s:%s" % (rev, rel)], capture_output=True, timeout=60)

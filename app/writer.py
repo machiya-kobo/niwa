@@ -4,13 +4,16 @@ grant (the handler passes it as `power`); with the Nogon sign-in, the owner's br
 otherwise a write labelled "web" (the owner's form posts). Each write edits frontmatter lines only (noteedit.py),
 records a garden event in `.garden/events/`, and joins the next batch
 commit by `garden`, which vaultkit.GitSync pulls, replays onto upstream if needed, and pushes.
+
+When someone changed the same lines upstream, that replay can keep upstream's copy, and an Unpublish would be lost with
+the note still public. So each one is remembered in Niwa's state until upstream has it, and settle() makes it again.
 """
 import itertools
 import os
 import threading
 
 import noteedit
-from vaultkit import EditError, safe_path
+from vaultkit import EditError, note_front, safe_path
 
 GROWTH = ("seedling", "budding", "evergreen")
 CONFIDENCE = ("certain", "likely", "possible", "speculative")
@@ -84,9 +87,58 @@ class Writer:
             if value and ack:
                 self.state.ack(rel, ack, actor)
                 self.garden.refresh_holds()
+            if value:
+                self.state.drop_unpublishing(rel)
+            else:
+                self.state.set_unpublishing(rel, self.sync.run("rev-parse", "@{u}").strip())
             self.write_file(rel, data)
             self.state.add_event("publish" if value else "unpublish", actor, agent, path=rel)
             self.changed(("publish " if value else "unpublish ") + os.path.splitext(os.path.basename(rel))[0])
+
+    def settle(self):
+        """After a pull: each Unpublish that upstream has is done. A note that is public again (the pull kept a change
+        made elsewhere, or the note moved) is unpublished again, before the garden reads it. When that edit can't be
+        made, the reason is kept and the desk and the note's page say the note is still public; each pull tries again."""
+        with self.lock:
+            for rel, was in self.state.unpublishing().items():
+                now = rel if os.path.exists(self.full(rel)) else self.moved(rel, was["base"])
+                if now != rel:
+                    self.state.drop_unpublishing(rel)
+                    if not now:
+                        continue                         # deleted: nothing left to unpublish
+                    self.state.set_unpublishing(now, was["base"], was["at"], was["why"])
+                try:
+                    self.checked(now)
+                    data = self.read(now)
+                    if (note_front(noteedit.as_read(data.decode("utf-8", "replace"))) or {}).get("publish") is not True:
+                        head = self.sync.head()
+                        if head and head == self.sync.run("rev-parse", "@{u}").strip():
+                            self.state.drop_unpublishing(now)
+                        elif was["why"]:
+                            self.state.set_unpublishing(now, was["base"], was["at"])
+                        continue
+                    data = noteedit.edit(data, {"publish": False}, any_encoding=True)
+                except EditError as err:
+                    if err.message != was["why"]:
+                        self.state.set_unpublishing(now, was["base"], was["at"], err.message)
+                        print("niwa: %s is still public: its Unpublish was undone upstream and can't be made again" % now,
+                              flush=True)
+                    continue
+                self.write_file(now, data)
+                self.state.set_unpublishing(now, was["base"], was["at"])
+                print("niwa: unpublished %s again: a change upstream had undone it" % now, flush=True)
+                self.changed("unpublish %s again" % os.path.splitext(os.path.basename(now))[0])
+
+    def moved(self, rel, base):
+        """Where the note is now if it was moved or renamed since the commit `base`, as git tells it; None if not."""
+        if not base:
+            return None
+        root = os.path.relpath(self.garden.root, self.sync.repo)
+        path = lambda r: os.path.normpath(os.path.join(root, r)).replace(os.sep, "/")
+        words = self.sync.run("diff", "-M", "--diff-filter=R", "--name-status", "-z", base, "HEAD").split("\0")
+        to = dict(zip(words[1::3], words[2::3])).get(path(rel))
+        new = to and os.path.relpath(to, root).replace(os.sep, "/")
+        return new if new and not new.startswith("../") and os.path.exists(self.full(new)) else None
 
     def suggest(self, rel, reason, actor, agent):
         """An agent (or the owner) suggests a note for the garden: an event and a badge in the queue, never a

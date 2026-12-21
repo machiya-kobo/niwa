@@ -296,6 +296,12 @@ class Garden(Vault):
     def is_private(self, rel):
         return rel.startswith(self._private)
 
+    def still_public(self):
+        """{rel: (when, why)}: notes the owner unpublished that are public all the same (writer.settle)."""
+        rows = self.store.unpublishing() if hasattr(self.store, "unpublishing") else {}
+        return {rel: (r["at"], r["why"]) for rel, r in rows.items()
+                if r["why"] and rel in self.notes and self.notes[rel].published}
+
     def published(self):
         """Published notes, without the landing intro (Garden.md), which is rendered above them."""
         self.index()

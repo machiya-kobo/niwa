@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS links (
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS acks (rel TEXT, digest TEXT, at TEXT, actor TEXT, PRIMARY KEY (rel, digest));
 CREATE TABLE IF NOT EXISTS promoted (slug TEXT PRIMARY KEY, draft TEXT, sha TEXT, at TEXT);
+CREATE TABLE IF NOT EXISTS unpublishing (rel TEXT PRIMARY KEY, base TEXT, at TEXT, why TEXT);
 """
 
 
@@ -82,6 +83,25 @@ class State:
         for rel, d in rows:
             out.setdefault(rel, set()).add(d)
         return out
+
+    # -- Unpublish, until the vault's remote has it (writer.settle) -----------------------------------------------
+
+    def unpublishing(self):
+        """{rel: {"base", "at", "why"}}: the notes the owner unpublished whose edit isn't known to be upstream yet. base:
+        upstream's commit at the press. why: what keeps Niwa from making the edit again, while the note is public."""
+        with self.lock:
+            rows = self.db.execute("SELECT rel, base, at, why FROM unpublishing ORDER BY rel").fetchall()
+        return {r[0]: dict(zip(("base", "at", "why"), r[1:])) for r in rows}
+
+    def set_unpublishing(self, rel, base, at="", why=""):
+        at = at or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self.lock, self.db:
+            self.db.execute("INSERT OR REPLACE INTO unpublishing (rel, base, at, why) VALUES (?, ?, ?, ?)",
+                            (rel, base, at, why))
+
+    def drop_unpublishing(self, rel):
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM unpublishing WHERE rel = ?", (rel,))
 
     # -- Promote to post: which note became which blog draft (niwa.py's /blog/promote) ----------------------------
 

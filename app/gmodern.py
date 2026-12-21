@@ -180,6 +180,10 @@ def note(ctx, base, g, n, cards, checks=None, cited=(), promote=None):
         '<p class="preview"><b>Held back</b>: %s, so it is not in the garden. Only you can see this page.</p>'
         % ("where its Garden section is isn&rsquo;t certain" if n.rel in g.unclear else "the scan found errors")
         if held else '<p class="preview"><b>Preview</b>: not published. Only you can see this page.</p>')
+    stuck = g.still_public().get(n.rel) if not public else None
+    if stuck:
+        banner = ('<p class="preview"><b>Still public</b>: you unpublished this note %s, but a change made elsewhere put it '
+                  'back, and Niwa can&rsquo;t unpublish it again: %s.</p>' % (e(relative(stuck[0])), e(stuck[1])))
     sug = g.suggestions().get(n.rel) if not n.published and not public else None
     if sug:
         banner += '<p class="preview sugg-banner">Suggested%s%s</p>' % (
@@ -506,10 +510,11 @@ def to_plant(g, suggested, linked):
     return notes
 
 
-def care(g, n, day=None):
+def care(g, n, day=None, stuck=()):
     """Why a note in the garden (or held back from it) asks for care: [(severity, what)], the worst first; [] when it
-    needs none. Errors the owner published anyway don't count; a missing summary is the mildest."""
-    out = []
+    needs none. Errors the owner published anyway don't count; a missing summary is the mildest. stuck: the notes that
+    are public though the owner unpublished them (garden.still_public)."""
+    out = [("error", "still public: your Unpublish was undone")] if n.rel in stuck else []
     if n.rel in g.held:
         k = len(g.held[n.rel])
         out.append(("error", "held back: %d finding%s" % (k, "" if k == 1 else "s")))
@@ -533,7 +538,8 @@ def to_tend(g, day=None):
     """[(note, care)] for the notes in the garden and the held-back ones that ask for care: held back first, then the
     most warnings, then the rest by title."""
     notes = g.published() + [g.notes[rel] for rel in g.held if rel in g.notes]
-    found = [(n, care(g, n, day)) for n in notes]
+    stuck = g.still_public()
+    found = [(n, care(g, n, day, stuck)) for n in notes]
     found = sorted(((n, why) for n, why in found if why), key=lambda t: t[0].title.lower())
     rank = {"error": 0, "warn": 1, "info": 2}
     return sorted(found, key=lambda t: (rank[t[1][0][0]], -len(t[1])))
@@ -555,7 +561,7 @@ def intro_published(g):
 def readiness(g, tend):
     """The checklist before the garden goes public: [(done, what, how)], what visitors would meet first."""
     notes = g.published()
-    held = sum(1 for n, why in tend if why[0][0] == "error")
+    held = sum(1 for n, why in tend if n.rel in g.held)
     warned = sum(1 for n, why in tend if any(sev == "warn" for sev, _ in why))
     bare = sum(1 for n in notes if not _str(n.fm.get("summary")))
     plural = lambda k, one, many: "%d %s" % (k, one if k == 1 else many)

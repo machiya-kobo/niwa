@@ -2695,6 +2695,113 @@ class WriteTest(unittest.TestCase):
         git(work, "push", "-q", "origin", "HEAD")
         self.sync()
 
+    def upstream(self, rel, data=None):
+        """Someone else's commit of these bytes at `rel` (None: removed) on the vault's remote."""
+        if not hasattr(self, "work"):
+            self.work = os.path.join(tempfile.mkdtemp(dir=TMP), "w")
+            git(TMP, "clone", "-q", REMOTE, self.work)
+        git(self.work, "pull", "-q", "origin", "HEAD")
+        for name, body in ({rel: data} if isinstance(rel, str) else rel).items():
+            path = os.path.join(self.work, "personal", name)
+            if body is None:
+                os.remove(path)
+                continue
+            with open(path, "wb") as f:
+                f.write(body)
+        git(self.work, "add", "-A")
+        git(self.work, "commit", "-q", "-m", "upstream")
+        git(self.work, "push", "-q", "origin", "HEAD")
+
+    def on_remote(self, rel):
+        return subprocess.run(["git", "--git-dir", REMOTE, "show", "HEAD:personal/" + rel], capture_output=True).stdout
+
+    def test_an_unpublish_a_conflict_undid_is_made_again(self):
+        """0.26.0: the pull keeps upstream's copy of a note it can't merge, still public. Niwa unpublishes it again before
+        the garden reads it, on top of upstream's change, and forgets it only once the remote has it."""
+        rel, note = "Notes/Undone.md", b"---\ntitle: Undone\npublish: true\n---\ncaf\xe9\n"
+        self.addCleanup(lambda: (self.upstream(rel, None), self.sync()))
+        self.upstream(rel, note)
+        self.sync()
+        self.assertEqual(req("/publish", {"rel": rel, "on": "0"})[0], 302)
+        self.assertIn(rel, niwa.state.unpublishing())
+        theirs = note.replace(b"publish: true\n", b"publish: true\nsummary: Theirs\n")
+        self.upstream(rel, theirs)
+        seen, index = [], niwa.garden.index
+
+        def watch(*args, **kw):
+            out = index(*args, **kw)
+            seen.append(niwa.garden.notes["Notes/Undone.md"].published)
+            return out
+        with mock.patch.object(niwa.garden, "index", watch):
+            self.sync()
+            self.assertEqual(self.on_remote(rel), theirs)                        # lost there, for now
+            self.assertFalse(niwa.garden.get("Notes/Undone").published)
+        self.assertTrue(seen)
+        self.assertNotIn(True, seen)                                             # never public here, not for a moment
+        self.assertIn(rel, niwa.state.unpublishing())
+        self.sync()
+        self.assertEqual(self.on_remote(rel), theirs.replace(b"true", b"false"))
+        self.sync()
+        self.assertNotIn(rel, niwa.state.unpublishing())
+        self.upstream(rel, note)                                                 # published again later: the owner's word
+        self.sync()
+        self.assertTrue(niwa.garden.get("Notes/Undone").published)
+
+    def test_an_unpublish_follows_a_note_that_moved(self):
+        rel, new = "Notes/Moves.md", "Notes/Moved \u753a.md"
+        body = "".join("Line %d of a long enough note.\n" % i for i in range(40)).encode()
+        note = b"---\ntitle: Moves\npublish: true\n---\n" + body
+        self.addCleanup(lambda: (self.upstream(new, None), self.sync()))
+        self.upstream(rel, note)
+        self.sync()
+        self.assertEqual(req("/publish", {"rel": rel, "on": "0"})[0], 302)
+        self.upstream({rel: None, new: note.replace(b"title: Moves\npublish: true", b"title: Moved\npublish: true\nx: 1")})
+        self.sync()
+        self.assertFalse(niwa.garden.get(new[:-3]).published)
+        self.assertEqual(list(niwa.state.unpublishing()), [new])
+        self.sync()
+        self.assertIn(b"publish: false", self.on_remote(new))
+        self.sync()
+        self.assertEqual(niwa.state.unpublishing(), {})
+
+    def test_a_note_niwa_cant_unpublish_again_says_it_is_still_public(self):
+        rel, note = "Notes/Stuck.md", b"---\ntitle: Stuck\npublish: true\n---\nx\n"
+        self.addCleanup(lambda: (self.upstream(rel, None), self.sync()))
+        self.upstream(rel, note)
+        self.sync()
+        self.assertEqual(req("/publish", {"rel": rel, "on": "0"})[0], 302)
+        self.assertNotIn("still public", req("/")[1])
+        twice = note.replace(b"publish: true\n", b"publish: true\ntags: [a]\npublish: true\n")
+        self.upstream(rel, twice)
+        with mock.patch.object(sys, "stdout", io.StringIO()) as out:
+            self.sync()
+            self.sync()
+        self.assertEqual(out.getvalue().count("Notes/Stuck.md is still public"), 1)          # logged once, not each pull
+        self.assertTrue(niwa.garden.get("Notes/Stuck").published)
+        self.assertIn("still public: your Unpublish was undone", req("/")[1])
+        page = req("/n/Notes/Stuck")[1]
+        self.assertIn("<b>Still public</b>: you unpublished this note", page)
+        self.assertIn("has 2 publish lines (line 3, line 5)", page)
+        self.assertIn(">Unpublish</button>", page)
+        self.upstream(rel, note)                                                 # one line again: Niwa finishes the job
+        for _ in range(3):
+            self.sync()
+        self.assertEqual(self.on_remote(rel), note.replace(b"true", b"false"))
+        self.assertEqual(niwa.state.unpublishing(), {})
+        self.assertNotIn("still public", req("/")[1])
+
+    def test_publishing_again_and_a_deleted_note_forget_the_unpublish(self):
+        rel, note = "Notes/Twice.md", b"---\ntitle: Twice\npublish: true\n---\nx\n"
+        self.upstream(rel, note)
+        self.sync()
+        for on, want in (("0", True), ("1", False), ("0", True)):
+            self.assertEqual(req("/publish", {"rel": rel, "on": on, "confirm": "1"})[0], 302)
+            self.assertEqual(rel in niwa.state.unpublishing(), want)
+        self.sync()
+        self.upstream(rel, None)
+        self.sync()
+        self.assertEqual(niwa.state.unpublishing(), {})
+
     def test_agents_suggest_but_never_publish(self):
         status, body = req("/api/suggest", json_body={"path": "Projects/Lantern.md", "reason": "ready"}, origin=False,
                            agent="agent-a")
