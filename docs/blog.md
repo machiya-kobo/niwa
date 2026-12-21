@@ -71,6 +71,7 @@ The draft holds only what the garden publishes of the note: its Garden section, 
 - **Front matter:** `title`, `description` (the note's `summary`), an empty `category`, `tags` on one line, and `published: false`. Only lowercase tags made of letters, digits and dashes come along, so `topic/paper` doesn't. Prepare sets the date, slug and layout, and nothing in the draft names the note.
 - **Links:** a `[[wikilink]]` that names a live post on the blog, by its title, its file name or its slug, becomes `[[<post file name>|<post title>]]`, such as `[[2026-12-16-choosing-washi|Choosing washi]]`: the form Obsidian writes and prepare turns into a link. Every other wikilink becomes its text: the garden is on your tailnet, and the blog refuses tailnet names.
 - **Images:** each becomes `![[file|alt]]`, with the note's alt text, or the file's name in plain words. Prepare moves it into `assets/` and strips its location data.
+- **HTML:** what the note's web page doesn't show doesn't come along: HTML comments, scripts, styles, forms, link definitions nothing uses. Other HTML stays, attributes included, with a warning on the confirmation: the blog keeps it as it is.
 - **The title:** a first line that is the note's title as a `#` heading is left out. The post's title is its heading.
 
 Fill in its category, then publish it from the Blog tab.
@@ -78,6 +79,7 @@ Fill in its category, then publish it from the Blog tab.
 Niwa refuses, and writes nothing, when:
 
 - the check finds an error in the draft or in a file name. A tailnet name counts, as it does for a blog post, even though the garden only warned about it;
+- the draft has Liquid in it (`{%` or `{{`), in a code block too: Jekyll would run it. Reword it in the note, or write that part in the draft yourself;
 - the blog already has any of the files, compared without regard to case (your phone's Obsidian would treat `Washi-paper.md` and `washi-paper.md` as one file). Niwa never changes or removes a file there;
 - the note or the blog changed since the confirmation, so the draft would differ from what you saw;
 - the note isn't in the garden, or shows an image the garden doesn't have.

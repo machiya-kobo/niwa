@@ -10,7 +10,8 @@ prepare refuses until the owner fills it in), `tags` (one line, lowercase, only 
 as topic/x are dropped) and `published: false`. No date, slug, topic or layout, which prepare sets, and no key naming
 the note, since every key prepare doesn't drop goes public.
 
-Its body is the note's published part (Garden.source() has already cut it down to the Garden section and Updates):
+Its body is the note's published part (Garden.source() has already cut it down to the Garden section and Updates), without
+what the note's web page doesn't show: comments, scripts, forms (Garden.visible). Then:
   - a [[wikilink]] that names a live blog post (its title, its file's stem or its slug) becomes
     [[<post file stem>|<post title>]], the form prepare resolves and Obsidian's autocomplete writes;
   - every other wikilink, and a non-image ![[embed]], becomes its plain display text (the garden is on the tailnet,
@@ -19,7 +20,8 @@ Its body is the note's published part (Garden.source() has already cut it down t
     or else the file's name in plain words; a remote image stays as it is;
   - a first line that is the note's title as a # heading is dropped: the post's title is its heading.
 
-The draft and its file names go through the scan the Blog tab and `niwa check` use (blog.findings); an error refuses.
+The draft and its file names go through the scan the Blog tab and `niwa check` use (blog.findings), and two checks of its
+own (copied()): Liquid is an error, since Jekyll would run it, in code too, and other HTML a warning. An error refuses.
 build() only reads: blogpublish.Publisher.promote writes, after its own checks.
 """
 import hashlib
@@ -31,10 +33,12 @@ from vaultkit import EMBED_RE, FRONT_RE, IMAGE_EXT, LINK_RE, MDIMG_RE, _str
 
 import blog as blog_mod
 import garden as garden_mod
+import visible
 from blogpublish import Refused
 
 TAG = re.compile(r"[a-z0-9-]+\Z")
 SIZE = re.compile(r"\d+(?:x\d+)?\Z")              # ![[file.png|300]], ![[file.png|300x200]]: a size, not alt text
+LIQUID = re.compile(r"\{[{%]")
 H1 = re.compile(r"#[ \t]+(.*?)[ \t]*#*[ \t]*\Z")
 
 
@@ -139,7 +143,8 @@ def build(note, garden, posts, deny=None):
         post = live.get(key) or live.get(key.split("/")[-1])
         return post or label(target, alias)
 
-    body = FRONT_RE.sub("", note.text, count=1).strip("\n")
+    seen = garden.visible(note)
+    body = seen.markdown.strip("\n")
     first, _, rest = body.lstrip().partition("\n")
     h = H1.match(first.strip())
     if h and h.group(1).strip().lower() == title.lower():
@@ -152,8 +157,27 @@ def build(note, garden, posts, deny=None):
     path = blog_mod.DRAFTS + slug + ".md"
     text = front(title, _str(note.fm.get("summary")), tags_line(note.tags)) + "\n" + body.strip() + "\n"
     draft = Draft(title, path, text, sorted(images.items()))
-    draft.found = scan(draft, deny)
+    draft.found = sorted(scan(draft, deny) + copied(draft, seen.exact), key=lambda f: (f[0] == 0, f[0]))
     return draft
+
+
+def copied(draft, exact):
+    """What the note's page and the blog would treat differently, as findings: Liquid anywhere in the draft (an error),
+    HTML that stays in it (a warning), and HTML Niwa can't copy the way the page shows it (an error)."""
+    line = lambda text, at: text.count("\n", 0, at) + 1
+    found = {(line(draft.text, m.start()), "error", "liquid", "Liquid ({% or {{), which the blog would run", "")
+             for m in LIQUID.finditer(draft.text)}
+    head = FRONT_RE.match(draft.text).group(0)
+    fields = head.split("\n")
+    parts = [(0, draft.text[len(head):], head.count("\n"))] + [(1, fields[i], i) for i in (1, 2)]     # title, description
+    for quoted_text, text, above in parts:
+        v = visible.read(text)
+        found |= {(above + line(text, at[0]), "warn", "raw-html", "HTML, which the blog keeps as it is", "")
+                  for at in v.tags + (v.hidden if quoted_text else [])}
+        exact = exact and (quoted_text or not v.hidden and v.exact)
+    if not exact:
+        found.add((0, "error", "raw-html", "HTML that Niwa can't copy the way the note's page shows it", ""))
+    return sorted(found)
 
 
 def scan(draft, deny=None):

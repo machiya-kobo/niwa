@@ -2909,9 +2909,12 @@ class VisibleTest(unittest.TestCase):
         niwa.garden.revision += "x"
 
     def channels(self):
+        import blogpromote
+        import smallweb
         return {"web": niwa.garden.render(self.n, ""), "gemini": SweepFixesTest.gemini("/n/Notes/Veiled"),
                 "gopher": SweepFixesTest.gopher("/n/Notes/Veiled"),
-                "search text": niwa.gmodern.plain(niwa.garden.visible(self.n).plain)}
+                "search text": niwa.gmodern.plain(niwa.garden.visible(self.n).plain),
+                "draft": blogpromote.build(self.n, niwa.garden, []).text.replace(' data-note="zqhidden"', "")}
 
     def test_every_channel_shows_what_the_page_shows(self):
         for name, text in self.channels().items():
@@ -5662,6 +5665,34 @@ class BlogPromoteTest(unittest.TestCase):
         status, _, _ = self.press("Notes/Kiln", confirm="1", digest=d.digest)
         self.assertEqual(status, 422)
         self.assertEqual(remote_refs(self.url), before)
+
+    def test_liquid_refuses_and_other_html_warns(self):
+        """0.25.1: Jekyll runs Liquid, in code too, where the garden shows it as text; HTML goes along as it is."""
+        def note(body, title="Tags"):
+            self.made[4:] = [write_note("Notes/Tags.md", "---\ntitle: \"%s\"\npublish: true\n---\n%s" % (title, body))]
+            return [f[:4] for f in self.build("Notes/Tags").found]
+        liquid = "Liquid ({% or {{), which the blog would run"
+        for body in ("A {{ page.title }}.\n", "`{% raw %}`\n", "```\n{%- if x %}\n```\n", "    {{ x }}\n"):
+            self.assertIn("error", [f[1] for f in note(body)], body)
+            self.assertEqual({f[2:] for f in note(body)}, {("liquid", liquid)}, body)
+        self.assertEqual(note("One.\n\n```\n{{ x }}\n```\n"), [(12, "error", "liquid", liquid)])
+        self.assertEqual(note("Plain.\n", "On {{ x }}"), [(2, "error", "liquid", liquid)])
+        self.assertEqual(note("<!-- {{ x }} -->Plain {x} 100%.\n"), [])                     # not in the draft
+        note("A {{ x }}.\n")
+        before = remote_refs(self.url)
+        status, body, _ = self.press("Notes/Tags", confirm="1", digest=self.build("Notes/Tags").digest)
+        self.assertEqual(status, 422)
+        self.assertIn(liquid, body)
+        self.assertEqual(remote_refs(self.url), before)
+        html = "HTML, which the blog keeps as it is"
+        self.assertEqual(note("Press <kbd>x</kbd>.\n\n`<kbd>` <https://e.example/>\n"), [(9, "warn", "raw-html", html)])
+        self.assertEqual(note("Plain.\n", "The <b> tag"), [(2, "warn", "raw-html", html)])
+        self.assertEqual(self.press("Notes/Tags")[0], 200)                                    # a warning promotes
+        with mock.patch("visible.without", lambda body, hidden: body + "!"):                  # not as the page shows it
+            niwa.garden._visible.clear()
+            self.assertIn((0, "error", "raw-html", "HTML that Niwa can't copy the way the note's page shows it"),
+                          note("One <!-- x --> two.\n"))
+        niwa.garden._visible.clear()
 
     # -- the button and the confirmation ---------------------------------------------------------------------------
 
