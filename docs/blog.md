@@ -113,16 +113,20 @@ What it checks, in the whole file, front matter included:
 
 | Rule | Severity | Finds |
 |---|---|---|
-| `address` | error | a LAN or tailnet address (10/8, 192.168/16, 100.64/10, Tailscale's IPv6) |
+| `address` | error | a LAN or tailnet address (10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10, Tailscale's IPv6) |
 | `mac-address` | error | a MAC address |
 | `key-id` | error | a key fingerprint or key ID (40 or 16 hex digits) |
-| `token` | error | a token or private key (Tailscale, GitHub, OpenAI-style, Slack, AWS, a PEM private key) |
+| `token` | error | a token or private key (Tailscale, GitHub, GitLab, OpenAI, Anthropic, Slack, AWS, Machiya's own, a JWT, a PEM private key) |
 | `tailnet-name` | error | a tailnet name (`*.ts.net`). The garden only warns: a blog post is public |
 | `denied-word` | error | a word from `NIWA_SCAN_DENY` |
 | `secret` | warning | a password or secret mentioned (`password:`, `api key=`) |
 | `email` | warning | an email address |
+| `local-name` | warning | a web address only your own network knows (`http://` and one word, or a name in `.local`, `.lan`, `.internal` or `.home.arpa`) |
+| `long-hex` | warning | 40 lowercase hex digits: a key fingerprint, or only a commit |
 | `dead-link` | warning | a link that answers 404, 410 or 451 |
 | `link-failed` | warning | a link that doesn't answer, or answers another 4xx or 5xx |
+
+The check also reads the text the way a reader sees it (0.26.0), so an address split by bold, by `&#46;` or by a character of no width counts too.
 
 The link check fetches each external link (HEAD, then GET) with `NIWA_LINKS_USER_AGENT`, and never an address inside your network (`NIWA_SKIP_HOSTS` adds names to skip). `--no-network` skips it, for tests and offline use. With `NIWA_ARCHIVE=wayback` set, each live link is also saved at the Wayback Machine, which sends its URL to archive.org; unset, nothing goes there.
 

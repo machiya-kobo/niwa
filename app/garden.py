@@ -15,6 +15,7 @@ derived from Niwa's own clone of the vault and cached per git revision:
 """
 import datetime
 import hashlib
+import html
 import json
 import os
 import re
@@ -38,14 +39,21 @@ INTRO = os.environ.get("NIWA_INTRO", "").strip() or DEFAULT_INTRO
 # Pre-publish scan
 CHECKS = [
     ("error", "LAN or tailnet address", re.compile(
-        r"\b(?:192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})\b"
+        r"\b(?:192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}"
+        r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3})\b"
         r"|\bfd7a:115c:[0-9a-f:]+", re.I)),
     ("error", "MAC address", re.compile(r"\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b", re.I)),
     ("error", "key fingerprint or key ID", re.compile(r"\b[0-9A-F]{40}\b|\b[0-9A-F]{16}\b")),
     ("error", "token or private key", re.compile(
-        r"tskey-\w|ghp_\w{10}|github_pat_|sk-[A-Za-z0-9]{20}|xox[bp]-|-----BEGIN [A-Z ]*PRIVATE KEY|AKIA[0-9A-Z]{16}")),
+        r"tskey-\w|gh[opsur]_\w{10}|github_pat_|glpat-[\w-]{10}|sk-[A-Za-z0-9]{20}|sk-(?:ant|proj|svcacct|admin|or)-[\w-]{10}"
+        r"|xox[a-z]-|xapp-\d|-----BEGIN [A-Z ]*PRIVATE KEY|A[KS]IA[0-9A-Z]{16}|\bm(?:ht|hs|hr|ch|cd)_\w{16}"
+        r"|\beyJ[\w-]{8,}\.eyJ[\w-]{8,}")),                          # the last two: Machiya's tokens, a JWT
     ("warn", "password or secret mentioned", re.compile(r"(?i)\b(password|passwd|secret|api[_ ]?key)\s*[:=]")),
     ("warn", "tailnet name", re.compile(r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net\b", re.I)),
+    ("warn", "address on a local network", re.compile(
+        r"\bhttps?://(?!localhost\b)(?:[a-z0-9-]*[a-z][a-z0-9-]*|[a-z0-9.-]+\.(?:local|lan|internal|home\.arpa))(?=[:/\s)\]>\"'`,;]|[.?!](?:\s|\Z)|\Z)",
+        re.I)),
+    ("warn", "40 hex digits (a key or a commit)", re.compile(r"\b(?=[0-9]*[a-f])[0-9a-f]{40}\b")),
     ("warn", "email address", re.compile(r"\b[\w.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b", re.I)),
 ]
 DENY_LABEL = "denied word (NIWA_SCAN_DENY)"
@@ -59,19 +67,41 @@ RULES = {
     "token or private key": ("token", "a token or private key"),
     "password or secret mentioned": ("secret", "a password or secret mentioned"),
     "tailnet name": ("tailnet-name", "a tailnet name"),
+    "address on a local network": ("local-name", "a web address on a local network"),
+    "40 hex digits (a key or a commit)": ("long-hex", "40 hex digits, a key or a commit"),
     "email address": ("email", "an email address"),
     DENY_LABEL: ("denied-word", "a word on the NIWA_SCAN_DENY list"),
 }
 
 
+# What stands inside a word without being seen in it: emphasis and code marks, a backslash, an HTML tag or comment, and
+# characters of no width. An underscore only where it can be a mark, not in the middle of a name.
+UNSEEN = re.compile(r"[*`\\~\u00ad\u200b-\u200f\u2060-\u2064\ufeff]|</?[a-z][^<>\n]*>|<!--[^\n]*?-->|(?<![^\W_])_+|_+(?![^\W_])", re.I)
+MARKS = re.compile(r"[*`\\~<_\u00ad\u200b-\u200f\u2060-\u2064\ufeff]")      # a line with none of these has nothing unseen
+ENTITY = re.compile(r"&(?:#\d{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,31});", re.I)
+
+
+def as_seen(text):
+    """The lines of the text that read otherwise to a reader, as they read (192.168.**1**.5 and 192.168&#46;1.5 are
+    192.168.1.5); every other line empty, so the line numbers hold. The scan reads it beside the text itself."""
+    out = []
+    for line in text.split("\n"):
+        seen = ENTITY.sub(lambda m: re.sub(r"\s", " ", html.unescape(m.group(0))), line) if "&" in line else line
+        seen = UNSEEN.sub("", seen) if MARKS.search(seen) else seen
+        out.append(seen if seen != line else "")
+    return "\n".join(out)
+
+
 def scan_lines(text, deny=None):
-    """The pre-publish scan over all of `text` (frontmatter included), by position: [(line, severity, rule, message)],
-    sorted, one per rule and line. severity is CHECKS' ("error" or "warn"); nothing here holds the matched text."""
-    found = set()
+    """The pre-publish scan over all of `text` (frontmatter included), as it is and as_seen(), by position: [(line,
+    severity, rule, message)], sorted, one per rule and line. severity is CHECKS' ("error" or "warn"); nothing here
+    holds the matched text."""
+    found, bodies = set(), (text, as_seen(text))
     for severity, label, rx in list(CHECKS) + ([("error", DENY_LABEL, deny)] if deny else []):
         rule, message = RULES[label]
-        for m in rx.finditer(text):
-            found.add((text.count("\n", 0, m.start()) + 1, severity, rule, message))
+        for body in bodies:
+            for m in rx.finditer(body):
+                found.add((body.count("\n", 0, m.start()) + 1, severity, rule, message))
     return sorted(found)
 
 # A long note is a warning, not an error: NIWA_LONG_WORDS (default 800, 0 turns it off).
@@ -222,10 +252,12 @@ class Garden(Vault):
     def scanned(self, note):
         """What the scan reads of a note, as [(text, whether it only repeats the body)]: its body, then what the garden
         publishes of its front matter, as YAML gives it: the title, each tag, and the summary or the description that
-        stands in for it (the first paragraph without its markup, so it can join what the body splits)."""
+        stands in for it (the first paragraph without its markup, so it can join what the body splits); then each of
+        them as_seen()."""
         summary = _str(note.fm.get("summary"))
-        return [(FRONT_RE.sub("", note.text, count=1), False), (note.title, False)] + [(t, False) for t in note.tags] + [
+        read = [(FRONT_RE.sub("", note.text, count=1), False), (note.title, False)] + [(t, False) for t in note.tags] + [
             (summary, False) if summary else (first_paragraph(note.text, limit=len(note.text)), True)]
+        return read + [(seen, True) for text, _ in read for seen in [as_seen(text)] if seen.strip()]
 
     def matches(self, note, checks):
         """[(label, text, match)] of the checks [(label, pattern)] over what a note publishes; a description made from

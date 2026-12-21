@@ -9,7 +9,8 @@ Each FILE is Markdown (.md, .markdown) or an old post's .html. For each one it p
 
 It checks the whole file, front matter included:
   - the garden's pre-publish scan (garden.CHECKS): LAN and tailnet addresses, MAC addresses, key fingerprints and key IDs,
-    tokens and private keys, tailnet names (errors); a password or secret mentioned, email addresses (warnings); and
+    tokens and private keys, tailnet names (errors); a password or secret mentioned, email addresses, web addresses on a
+    local network, 40 hex digits (warnings); and
     every NIWA_SCAN_DENY word (errors). A tailnet name is a warning in the garden and an error here: a blog post is public.
   - its links (unless --no-network): each external http(s) link is fetched, HEAD then GET, the way the garden's link
     check does it, never an inside address. A 404, 410 or 451 is a dead link; no answer, or another 4xx or 5xx, is a link

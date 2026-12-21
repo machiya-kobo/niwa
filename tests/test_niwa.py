@@ -4223,6 +4223,57 @@ class ScanLinesTest(unittest.TestCase):
             self.assertNotIn(value, repr(found))
         self.assertEqual(g.scan_lines("Nothing here.\n"), [])
 
+    def test_newer_tokens_and_the_other_private_ranges(self):
+        """0.26.0. The values are made up, put together here so that no scanner takes this file for a leak."""
+        import garden as g
+        rules = lambda text: [f[1:3] for f in g.scan_lines(text)]
+        a16, a36 = "A1b2" * 4, "a1B2" * 9
+        for token in ("sk-" + "ant-api03-" + a36, "sk-" + "proj-" + a36, "gh" + "o_" + a36, "gl" + "pat-" + a16 + "abcd",
+                      "xo" + "xe-1-" + a36, "xa" + "pp-1-" + a16, "AS" + "IA" + "A2" * 8, "mh" + "t_" + a36, "mc" + "h_" + a36,
+                      "ey" + "J" + a36 + ".ey" + "J" + a36 + "." + a36):
+            self.assertEqual(rules("Key: `%s`.\n" % token), [("error", "token")], token)
+        for address in ("172.16.4.5", "172.31.0.1", "169.254.1.1"):
+            self.assertEqual(rules("At %s." % address), [("error", "address")], address)
+        for fine in ("172.15.4.5", "172.32.0.1", "mht_\u2026 and mch_ tokens", "sk-ant and sk-learn", "ghost_writers_unite", "eyJhbGci",
+                     "http://localhost:8080/x", "https://example.com/", "http://192.0.2.1/", "deadbeef"):
+            self.assertEqual(rules(fine), [], fine)
+
+    def test_a_name_on_a_local_network_and_a_long_hex_number_warn(self):
+        import garden as g
+        import check
+        for text, rule in (("See http://kiln/x.", "local-name"), ("See <https://kiln:8080>.", "local-name"), ("At http://kiln.", "local-name"),
+                           ("http://kiln.home.arpa/", "local-name"), ("http://kiln.local", "local-name"), ("At " + "0a1b" * 10, "long-hex")):
+            self.assertEqual([f[1:3] for f in g.scan_lines(text)], [("warn", rule)], text)
+            self.assertEqual(check.scan(text, None)[0]["severity"], "warning")
+
+    def test_a_value_split_by_what_a_reader_doesnt_see_counts(self):
+        import garden as g
+        for text in ("192.168.**1**.5", "192.168&#46;1.5", "192.168&#x2e;1.5", "192.168.1\u200b.5", "192.168.<b>1</b>.5", "192.168.1\\.5",
+                     "192.168.<!-- x -->1.5", "192.168._1_.5", "`192.168`.1.5"):
+            self.assertEqual(g.scan_lines("One.\n\n%s\n" % text), [(3, "error", "address", "a LAN or tailnet address")], text)
+        self.assertEqual(g.scan_lines("One.\n\n**192.168.1.5**\n"), [(3, "error", "address", "a LAN or tailnet address")])     # once
+        self.assertEqual(g.scan_lines("a &#10; b\n192.168.1.5"), [(2, "error", "address", "a LAN or tailnet address")])       # lines hold
+        self.assertEqual(g.scan_lines("DEAD_BEEF_DEAD_BEEF and 10.0 * 3.1 and a*b_c*d"), [])
+        with mock.patch.object(g, "as_seen", side_effect=g.as_seen) as seen:
+            g.scan_lines("x\n")
+        self.assertEqual(seen.call_count, 1)
+
+    def test_a_split_value_holds_a_note_and_an_old_acknowledgement_stays(self):
+        g = niwa.garden
+        path = write_note("Notes/Split.md", "---\ntitle: Split\npublish: true\n---\nFirst.\n\nAt 192.168.**1**.5, and 10.0.0.5.\n")
+        try:
+            self.assertFalse(g.get("Notes/Split").published)
+            self.assertEqual(g.held["Notes/Split.md"], [("LAN or tailnet address", "10.0.0.5"), ("LAN or tailnet address", "192.168.1.5")])
+            write_note("Notes/Split.md", "---\ntitle: Split\npublish: true\n---\nAt **192.168.1.5**.\n")
+            note = g.get("Notes/Split")                         # bold around it: found once, so the digest is 0.25.1's
+            import garden as gm
+            rx = gm.CHECKS[0][2]
+            self.assertEqual(g.hold_digest(note), gm.digest([(gm.CHECKS[0][1], text, m) for text in ("At **192.168.1.5**.\n",)
+                                                             for m in rx.finditer(text)]))
+        finally:
+            os.remove(path)
+            niwa.garden.revision += "x"
+
     def test_the_link_probe_is_shared(self):
         import links
         with mock.patch.object(links, "fetch_status", side_effect=[(405, ""), (200, "")]):
