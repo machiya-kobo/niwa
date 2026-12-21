@@ -2596,10 +2596,88 @@ class WriteTest(unittest.TestCase):
                  b"---\ntitle: A\ngrowth: budding\n---  \n\r\nmixed\r\n\n  no end"),
                 (b"---\r\ntitle: A\r\ngrowth: seedling\r\n---\r\nx\x0b\xc2\x85\xe2\x80\xa8y", dict(path="/meta", growth=""),
                  b"---\r\ntitle: A\r\n---\r\nx\x0b\xc2\x85\xe2\x80\xa8y"),
+                (b"---\n\n---\nx\n", on, b"---\n\npublish: true\n---\nx\n"),
+                (b"---\ngrowth: budding\n---\nx\n", dict(path="/meta", growth=""), b"---\n\n---\nx\n"),
                 (b"---\ntitle: A\n---", on, b"---\ntitle: A\npublish: true\n---"),
                 ("---\ntitle: \u753a\u5bb6\n---\n\u5ead\n".encode(), on, "---\ntitle: \u753a\u5bb6\npublish: true\n---\n\u5ead\n".encode())):
             status, _, now = self.edited(before, **form)
             self.assertEqual((status, now), (302, after))
+
+    def test_an_edit_that_doesnt_take_writes_nothing_and_says_what_to_fix(self):
+        """0.25.1: what is written is read back first; a key given twice, or written in a way the edit can't follow, is
+        the owner's to fix, never a "done" with the note still public."""
+        events = len(niwa.state.load_events())
+        off, on = dict(on="0"), dict(on="1", confirm="1")
+        for front, form, why in (
+                (b"title: A\npublish: true\npublish: true\n", off, "has 2 publish lines (line 3, line 4)"),
+                (b"publish: true\ntitle: A\n\"publish\": true\n", off, "has 2 publish lines (line 2, line 4)"),
+                (b"title: A\ngrowth: budding\ngrowth: seedling\n", dict(path="/meta", growth="evergreen"), "has 2 growth lines"),
+                (b"title: A\n\"publish\": true\n", off, "can&#x27;t set publish"),
+                (b"title: A\npublish : true\n", off, "can&#x27;t set publish"),
+                (b"{title: A, publish: true}\n", off, "can&#x27;t set publish"),
+                (b"title: \"A\npublish: false\n  b\"\n", on, "can&#x27;t set publish")):
+            data = b"---\r\n" + front + b"---\nBody.\n"
+            status, body, now = self.edited(data, **form)
+            self.assertIn(status, (409, 422), front)
+            self.assertIn("Not Saved", body)
+            self.assertIn(why, body)
+            self.assertEqual(now, data)
+        self.assertEqual(len(niwa.state.load_events()), events)
+        # an acknowledgement isn't kept either
+        data = b"---\ntitle: A\npublish: true\npublish: true\n---\nAt 192.168.1.20.\n"
+        full = os.path.join(niwa.garden.root, "Notes", "Bytes.md")
+        with open(full, "wb") as f:
+            f.write(data)
+        self.addCleanup(lambda: (os.remove(full), setattr(niwa.garden, "revision", niwa.garden.revision + "x")))
+        niwa.garden.revision += "x"
+        ack = niwa.garden.hold_digest(niwa.garden.get("Notes/Bytes"))
+        self.assertEqual(req("/publish", dict(on, rel="Notes/Bytes.md", ack=ack))[0], 409)
+        self.assertNotIn("Notes/Bytes.md", niwa.state.acks())
+
+    def test_a_note_that_isnt_utf_8_gets_an_answer_and_can_be_unpublished(self):
+        latin = b"---\ntitle: Cafe\npublish: true\n---\ncaf\xe9\r\n"
+        for form in (dict(on="1", confirm="1"), dict(path="/meta", growth="budding")):
+            status, body, now = self.edited(latin, **form)
+            self.assertEqual((status, now), (422, latin))
+            self.assertIn("isn&#x27;t saved as UTF-8", body)
+        odd = b"---\ntitle: caf\xe9\npublish: true\n---\nx\n"
+        status, body, now = self.edited(odd, on="0")
+        self.assertEqual((status, now), (422, odd))
+        self.assertIn("front matter isn&#x27;t saved as UTF-8", body)
+        # unpublished, committed and pushed, its other bytes as they were
+        work = tempfile.mkdtemp(dir=TMP)
+        git(work, "clone", "-q", REMOTE, "w")
+        work = os.path.join(work, "w")
+        with open(os.path.join(work, "personal", "Notes", "Latin.md"), "wb") as f:
+            f.write(latin)
+        git(work, "add", "-A")
+        git(work, "commit", "-q", "-m", "latin")
+        git(work, "push", "-q", "origin", "HEAD")
+        self.sync()
+        self.assertTrue(niwa.garden.get("Notes/Latin").published)
+        self.assertEqual(req("/publish", {"rel": "Notes/Latin.md", "on": "0"})[0], 302)
+        self.assertFalse(niwa.garden.get("Notes/Latin").published)
+        self.sync()
+        show = lambda: subprocess.run(["git", "--git-dir", REMOTE, "show", "HEAD:personal/Notes/Latin.md"],
+                                      capture_output=True).stdout
+        self.assertEqual(show(), latin.replace(b"true", b"false"))
+        # an edit upstream to the same lines: upstream's copy stays, and the sync goes on
+        self.assertEqual(req("/publish", {"rel": "Notes/Latin.md", "on": "0"})[0], 302)
+        git(work, "pull", "-q", "origin", "HEAD")
+        path = os.path.join(niwa.garden.root, "Notes", "Latin.md")
+        with open(path, "wb") as f:
+            f.write(latin.replace(b"true", b"null"))
+        with open(os.path.join(work, "personal", "Notes", "Latin.md"), "wb") as f:
+            f.write(latin.replace(b"true", b"no"))
+        git(work, "commit", "-q", "-am", "upstream")
+        git(work, "push", "-q", "origin", "HEAD")
+        self.sync()
+        self.assertEqual(show(), latin.replace(b"true", b"no"))
+        git(work, "rm", "-q", "personal/Notes/Latin.md")
+        git(work, "commit", "-q", "-m", "gone")
+        git(work, "pull", "-q", "--no-rebase", "origin", "HEAD")
+        git(work, "push", "-q", "origin", "HEAD")
+        self.sync()
 
     def test_agents_suggest_but_never_publish(self):
         status, body = req("/api/suggest", json_body={"path": "Projects/Lantern.md", "reason": "ready"}, origin=False,
@@ -4278,7 +4356,7 @@ class BlogSourceTest(unittest.TestCase):
                                                             "cat-file", "log"})
         with open(niwa.__file__, encoding="utf-8") as f:
             app = f.read()
-        self.assertNotIn("blog", app[app.index("sync = GitSync("):app.index("writer = Writer(")])
+        self.assertNotIn("blog", app[app.index("class NoteSync("):app.index("writer = Writer(")])
 
     def test_its_own_key_and_no_credentials(self):
         b = self.repo("keyed.git", key="/keys/blog key")

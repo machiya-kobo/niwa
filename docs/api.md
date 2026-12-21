@@ -23,5 +23,9 @@ With an identity file (`MACHIYA_IDENTITY_FILE`), vaultkit's `signin` adds the fi
 Publishing, stages and dismissals are same-origin form posts from the owner's pages; agents get 403 and may only
 suggest. With an identity file that takes the `niwa` `publish` grant. With `NIWA_AUTH=nogon` it takes your browser's
 sign-in (or the Tailscale login it falls back to): a token gets 403, your own account's included, and still reads,
-suggests and gets the full `/api/status`. An event names a program by its `X-Agent`, or `api`, never `web`. Agents send their token as
-`Authorization: Bearer mch_…`, and `X-Agent` names them in the garden's events.
+suggests and gets the full `/api/status`. Agents send their token as `Authorization: Bearer mch_…`, and `X-Agent` names
+them in the garden's events; without it an event says `api`, never `web`.
+
+Publishing, unpublishing and staging edit the note's front matter, and Niwa reads the edit back before it writes it
+(0.25.1). When it wouldn't do exactly what was asked (two `publish` lines, a quoted key, a note that isn't UTF-8), nothing
+is written and the answer, 409 or 422, says what to fix. Unpublishing works on a note whose body isn't UTF-8.

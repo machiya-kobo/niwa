@@ -10,7 +10,7 @@ import os
 import threading
 
 import noteedit
-from vaultkit import EditError, note_front, safe_path
+from vaultkit import EditError, safe_path
 
 GROWTH = ("seedling", "budding", "evergreen")
 CONFIDENCE = ("certain", "likely", "possible", "speculative")
@@ -78,10 +78,13 @@ class Writer:
                 raise WriteError(422, "notes in a private folder are never published")
             if value and rel in self.garden.unclear:        # nor here: whole, it could show what the section leaves out
                 raise WriteError(422, "%s. Fix it in the note first" % self.garden.unclear[rel])
+            # Unpublishing works on a note that isn't UTF-8 too, when only its body has the odd bytes. An edit that
+            # can't be made raises here, before anything is kept or written.
+            data = noteedit.edit(self.read(rel), {"publish": bool(value)}, any_encoding=not value)
             if value and ack:
                 self.state.ack(rel, ack, actor)
                 self.garden.refresh_holds()
-            self.write_file(rel, noteedit.edit(self.read(rel), {"publish": bool(value)}))
+            self.write_file(rel, data)
             self.state.add_event("publish" if value else "unpublish", actor, agent, path=rel)
             self.changed(("publish " if value else "unpublish ") + os.path.splitext(os.path.basename(rel))[0])
 
@@ -122,7 +125,7 @@ class Writer:
         with self.lock:
             self.checked(rel)
             data = self.read(rel)
-            fm = note_front(noteedit.as_read(data.decode("utf-8"))) or {}
+            fm, _ = noteedit.front_of(noteedit.decoded(data))
             changes = {}
             for k, v in scalars.items():
                 old = fm.get(k)

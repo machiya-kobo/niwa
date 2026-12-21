@@ -43,7 +43,8 @@ affects. You'll get an answer within a week, and a fix or a plan before anything
   board card, a `next:` step, a blocked-by text, or the title of an unpublished note appearing there is in scope.
 - **Private copies:** Nogon results, copies or `private_url` reaching Gemini, Gopher, the public garden or any page
   an anonymous visitor can open.
-- **Writes:** anything that edits more than the garden's frontmatter fields, or a note body.
+- **Writes:** anything that edits more than the garden's frontmatter fields, or a note body, a line end included; or an
+  Unpublish that says it worked on a note that is still published.
 - **Script injection** from note text, titles, link labels or archived-copy URLs, and requests to hosts the
   configuration doesn't name (the link checker visits only the links in the published notes, and archive.org unless
   `NIWA_ARCHIVE=none`).

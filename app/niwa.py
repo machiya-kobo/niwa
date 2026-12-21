@@ -608,7 +608,20 @@ def on_pull(head):
         print("niwa: re-index after pull failed: %s" % err, file=sys.stderr, flush=True)
 
 
-sync = GitSync(REPO, AUTHOR, [SUBDIR or ".", EVENTS_DIR], events_dir=EVENTS_DIR, label="garden",
+class NoteSync(GitSync):
+    """vaultkit's GitSync, with a conflicting edit's files read by their bytes: line ends kept, and a note that isn't
+    UTF-8 left as upstream has it (logged) instead of failing every pull."""
+
+    def blob(self, rev, rel):
+        r = subprocess.run(["git", "-C", self.repo, "show", "%s:%s" % (rev, rel)], capture_output=True, timeout=60)
+        try:
+            return r.stdout.decode("utf-8") if r.returncode == 0 else None
+        except UnicodeDecodeError:
+            print("sync: %s isn't UTF-8: its edit can't be merged" % rel, flush=True)
+            return None
+
+
+sync = NoteSync(REPO, AUTHOR, [SUBDIR or ".", EVENTS_DIR], events_dir=EVENTS_DIR, label="garden",
                pull_every=POLL, on_pull=on_pull)
 garden.revision = sync.head()
 writer = Writer(sync, garden, state)
