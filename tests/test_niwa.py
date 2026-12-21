@@ -6142,6 +6142,19 @@ class BlogPromoteTest(unittest.TestCase):
         with open(os.path.join(niwa.garden.root, "Notes", "told.png"), "rb") as f:
             self.assertEqual(f.read(), told + b"tail")
 
+    def test_an_image_too_big_two_of_one_name_and_a_title_too_long_refuse(self):
+        self.image_note(("A.png", png(1)), ("a.png", png(2)))
+        status, body, _ = self.press("Notes/Photos")
+        self.assertEqual(status, 409)
+        self.assertIn("two of its images have the same name but for its case: A.png and a.png. Nothing was written.", body)
+        self.made.pop()
+        self.image_note(("A.png", png(1)))
+        self.assertEqual(self.press("Notes/Photos")[0], 200)
+        with mock.patch.object(self.bpr, "MAX_IMAGE", 60):
+            self.assertEqual(self.press("Notes/Photos")[0], 409)
+        self.made.append(write_note("Notes/Long.md", "---\ntitle: %s\npublish: true\n---\nx\n" % ("\u753a" * 67)))
+        self.assertIn("too long for a file name", self.press("Notes/Long")[1])
+
     def test_an_image_niwa_cant_clean_refuses_and_an_svgs_text_is_scanned(self):
         before = remote_refs(self.url)
         self.image_note(("cut.png", png()[:-14]))

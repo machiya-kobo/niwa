@@ -29,6 +29,7 @@ import hashlib
 import json
 import os
 import re
+import unicodedata
 
 from vaultkit import EMBED_RE, FRONT_RE, IMAGE_EXT, LINK_RE, MDIMG_RE, _str
 
@@ -38,6 +39,8 @@ import images as images_mod
 import visible
 from blogpublish import Refused
 
+MAX_IMAGE = 20 * 1024 * 1024
+MAX_NAME = 200           # bytes in the draft's file name: file systems stop at 255, and prepare puts the date before it
 TAG = re.compile(r"[a-z0-9-]+\Z")
 SIZE = re.compile(r"\d+(?:x\d+)?\Z")              # ![[file.png|300]], ![[file.png|300x200]]: a size, not alt text
 LIQUID = re.compile(r"\{[{%]")
@@ -104,13 +107,15 @@ def build(note, garden, posts, deny=None):
     slug = blog_mod.slugify(title).strip("-")
     if not slug:
         raise Refused(409, "its title makes no file name for the draft")
+    if len(slug.encode("utf-8")) > MAX_NAME:
+        raise Refused(409, "its title is too long for a file name: shorten it in the note")
     live = {}               # a wikilink target, lowercased -> the live post's link: titles first, then stems and slugs
     shown = [p for p in posts if p.state == "live" and not re.search(r"[\]\[|#]", p.title + p.path)]
     for keys in (lambda p: [p.title], lambda p: [stem_of(p), p.slug]):
         for p in shown:
             for k in keys(p):
                 live.setdefault(k.strip().lower(), "[[%s|%s]]" % (stem_of(p), p.title.strip()))
-    images, missing = {}, []
+    images, missing, named = {}, [], {}
 
     def image(name, alt):
         base = os.path.basename(name.strip())
@@ -120,6 +125,11 @@ def build(note, garden, posts, deny=None):
             missing.append(base)
             return ""
         if base not in images:
+            same = named.setdefault(unicodedata.normalize("NFC", base).casefold(), base)
+            if same != base:             # one file on a phone or a Mac
+                raise Refused(409, "two of its images have the same name but for its case: %s and %s" % (same, base))
+            if os.path.getsize(full) > MAX_IMAGE:
+                raise Refused(409, "%s is over %d MB: make it smaller first" % (base, MAX_IMAGE >> 20))
             with open(full, "rb") as f:
                 data = f.read()
             try:
