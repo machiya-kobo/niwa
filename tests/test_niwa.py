@@ -2570,6 +2570,37 @@ class WriteTest(unittest.TestCase):
         _, body = req("/stream")
         self.assertIn("Paper lanterns", body)                                      # planted shows in the stream
 
+    def edited(self, data, path="/publish", **form):
+        """A note with these bytes after one owner write: (status, page, the bytes)."""
+        full = os.path.join(niwa.garden.root, "Notes", "Bytes.md")
+        with open(full, "wb") as f:
+            f.write(data)
+        niwa.garden.revision += "x"
+        try:
+            status, body = req(path, dict(form, rel="Notes/Bytes.md"))
+            with open(full, "rb") as f:
+                return status, body, f.read()
+        finally:
+            os.remove(full)
+            niwa.garden.revision += "x"
+            niwa.sync.commit()
+
+    def test_an_edit_keeps_every_other_byte(self):
+        """0.25.1: line ends too, whatever they are; the new line takes those of the line it replaces, or the first."""
+        on, meta = dict(on="1", confirm="1"), dict(path="/meta", growth="budding")
+        for before, form, after in (
+                (b"---\r\ntitle: A\r\n---\r\none\r\ntwo\r\n", on, b"---\r\ntitle: A\r\npublish: true\r\n---\r\none\r\ntwo\r\n"),
+                (b"---\r\npublish: false\r\ntitle: A\r\n---\r\none\ntwo\r\n", on,
+                 b"---\r\npublish: true\r\ntitle: A\r\n---\r\none\ntwo\r\n"),
+                (b"---\ntitle: A\ngrowth:\n  seedling\r\n---  \n\r\nmixed\r\n\n  no end", meta,
+                 b"---\ntitle: A\ngrowth: budding\n---  \n\r\nmixed\r\n\n  no end"),
+                (b"---\r\ntitle: A\r\ngrowth: seedling\r\n---\r\nx\x0b\xc2\x85\xe2\x80\xa8y", dict(path="/meta", growth=""),
+                 b"---\r\ntitle: A\r\n---\r\nx\x0b\xc2\x85\xe2\x80\xa8y"),
+                (b"---\ntitle: A\n---", on, b"---\ntitle: A\npublish: true\n---"),
+                ("---\ntitle: \u753a\u5bb6\n---\n\u5ead\n".encode(), on, "---\ntitle: \u753a\u5bb6\npublish: true\n---\n\u5ead\n".encode())):
+            status, _, now = self.edited(before, **form)
+            self.assertEqual((status, now), (302, after))
+
     def test_agents_suggest_but_never_publish(self):
         status, body = req("/api/suggest", json_body={"path": "Projects/Lantern.md", "reason": "ready"}, origin=False,
                            agent="agent-a")

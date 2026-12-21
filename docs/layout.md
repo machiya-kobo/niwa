@@ -17,7 +17,7 @@
 - `app/visible.py` — what a note's web page shows of its Markdown (no comments, scripts or HTML tags), for Gemini, Gopher, search, descriptions and Promote
 - `app/links.py`, `app/nogon.py`, `app/urlnorm.py` — link rot, the Nogon client and the URL rule (`urlnorm.py` is the URL rule used to match a note's link to a cold-archive snapshot; Konbini carries an identical copy)
 - `app/state.py` — link records and garden events
-- `app/writer.py` — the garden's writes
+- `app/writer.py` — the garden's writes; `app/noteedit.py` — the frontmatter edit they make, on the file's own bytes
 - `app/konbini.py` — the optional board client
 - `app/vaultkit/` — **vendored** from machiya-kobo/machiya (`tools/vendor-vaultkit <tag>`; the build fails if it's edited), with the shared UI in `app/vaultkit/ui/` (`machiya.css`, `machiya.js`, served at `/static/`)
 - `app/static/` — `niwa.css`/`niwa.js` (the garden's own room, loaded after machiya.css/js), Mermaid (MIT), icons; the service worker is the vendored `app/vaultkit/ui/machiya-sw.js`

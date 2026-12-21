@@ -1,15 +1,16 @@
 """The garden's writes: publish/unpublish, stage/confidence/pin, suggestions. Owner only, except suggest (agents may
 suggest a note; they never publish). Who is the owner: with Machiya's identity file, the caller's `niwa` `publish`
 grant (the handler passes it as `power`); with the Nogon sign-in, the owner's browser and never a token (`power` too);
-otherwise a write labelled "web" (the owner's form posts). Each write edits frontmatter lines only (vaultkit's
-edit_front, the same code Konbini uses), records a garden event in `.garden/events/`, and joins the next batch
+otherwise a write labelled "web" (the owner's form posts). Each write edits frontmatter lines only (noteedit.py),
+records a garden event in `.garden/events/`, and joins the next batch
 commit by `garden`, which vaultkit.GitSync pulls, replays onto upstream if needed, and pushes.
 """
 import itertools
 import os
 import threading
 
-from vaultkit import EditError, edit_front, note_front, safe_path
+import noteedit
+from vaultkit import EditError, note_front, safe_path
 
 GROWTH = ("seedling", "budding", "evergreen")
 CONFIDENCE = ("certain", "likely", "possible", "speculative")
@@ -50,14 +51,15 @@ class Writer:
         return path
 
     def read(self, rel):
-        with open(self.full(rel), encoding="utf-8") as f:
+        """The note's bytes: the edit keeps the ones it doesn't change (its line ends too)."""
+        with open(self.full(rel), "rb") as f:
             return f.read()
 
-    def write_file(self, rel, text):
+    def write_file(self, rel, data):
         path = self.full(rel)
         tmp = path + ".niwa-tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(text)
+        with open(tmp, "wb") as f:
+            f.write(data)
         os.replace(tmp, path)
 
     def changed(self, summary):
@@ -79,7 +81,7 @@ class Writer:
             if value and ack:
                 self.state.ack(rel, ack, actor)
                 self.garden.refresh_holds()
-            self.write_file(rel, edit_front(self.read(rel), {"publish": bool(value)}))
+            self.write_file(rel, noteedit.edit(self.read(rel), {"publish": bool(value)}))
             self.state.add_event("publish" if value else "unpublish", actor, agent, path=rel)
             self.changed(("publish " if value else "unpublish ") + os.path.splitext(os.path.basename(rel))[0])
 
@@ -119,8 +121,8 @@ class Writer:
             raise WriteError(422, "nothing to change")
         with self.lock:
             self.checked(rel)
-            text = self.read(rel)
-            fm = note_front(text) or {}
+            data = self.read(rel)
+            fm = note_front(noteedit.as_read(data.decode("utf-8"))) or {}
             changes = {}
             for k, v in scalars.items():
                 old = fm.get(k)
@@ -129,7 +131,7 @@ class Writer:
                     changes[k] = [old, v]
             if not changes:
                 return {"changed": {}}
-            self.write_file(rel, edit_front(text, scalars))
+            self.write_file(rel, noteedit.edit(data, scalars))
             self.state.add_event("garden", actor, agent, path=rel, changes=changes)
             self.changed("garden " + os.path.splitext(os.path.basename(rel))[0])
             return {"changed": changes}
