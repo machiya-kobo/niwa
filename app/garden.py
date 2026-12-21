@@ -30,7 +30,7 @@ from vaultkit import _str
 # gmodern and smallweb, which import these names from garden.
 from vaultkit.front import FRONT_RE                                                  # noqa: F401
 from vaultkit.notes import (CONFIDENCE, LINK_RE, STAGE_MARK, STAGES, TYPES, Note, e,  # noqa: F401
-                            first_paragraph, relative, stage_of, type_of)
+                            first_paragraph, relative, safe_path, stage_of, type_of)
 from vaultkit.vault import CALLOUT_RE, EMBED_RE, IMAGE_EXT, MDIMG_RE, Vault         # noqa: F401
 
 # The landing page's intro while no Garden.md is published, on the web, gemini and gopher: NIWA_INTRO (plain text,
@@ -55,10 +55,10 @@ CHECKS = [
     ("warn", "address on a local network", re.compile(
         r"\bhttps?://(?!localhost\b)(?:[a-z0-9-]*[a-z][a-z0-9-]*|[a-z0-9.-]+\.(?:local|lan|internal|home\.arpa))(?=[:/\s)\]>\"'`,;]|[.?!](?:\s|\Z)|\Z)",
         re.I)),
-    ("warn", "40 hex digits (a key or a commit)", re.compile(r"\b(?=[0-9]*[a-f])[0-9a-f]{40}\b")),
     ("warn", "email address", re.compile(r"\b[\w.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b", re.I)),
 ]
 DENY_LABEL = "denied word (NIWA_SCAN_DENY)"
+IN_IMAGE = " in the image "          # between a finding and its file, for one in the text of an SVG
 SECTION_LABEL = "Garden section"     # not a scan rule: where the section is isn't certain, and no "publish anyway"
 # Each check's rule name and message for findings that must never repeat the matched value (`niwa check`, the Blog tab):
 # label -> (rule, message). The rule names are a contract: the blog's tools read them.
@@ -70,7 +70,6 @@ RULES = {
     "password or secret mentioned": ("secret", "a password or secret mentioned"),
     "tailnet name": ("tailnet-name", "a tailnet name"),
     "address on a local network": ("local-name", "a web address on a local network"),
-    "40 hex digits (a key or a commit)": ("long-hex", "40 hex digits, a key or a commit"),
     "email address": ("email", "an email address"),
     DENY_LABEL: ("denied-word", "a word on the NIWA_SCAN_DENY list"),
 }
@@ -281,14 +280,28 @@ class Garden(Vault):
         self.index()
         self._apply_private()
 
+    def drawings(self, note):
+        """The SVG images a note shows, as they are served: [(file, their tag, their path)]. One Niwa can't clean is
+        served to nobody, so there is nothing to scan."""
+        out = []
+        for rel in self.shown_images(note) if ".svg" in note.text.lower() else ():
+            try:
+                full = safe_path(self.root, rel)       # not asset_path(): it indexes, and the index asks for the holds
+            except ValueError:
+                continue
+            tag = self.images.look(full)[0] if rel.lower().endswith(".svg") else ""
+            out += [(rel, tag, full)] if tag else []
+        return out
+
     def scan_key(self, note):
-        return hashlib.sha256(("%s\0%s" % (self.deny.pattern if self.deny else "", note.text)).encode("utf-8")).digest()
+        read = [self.deny.pattern if self.deny else "", note.text] + [d[:2] for d in self.drawings(note)]
+        return hashlib.sha256(json.dumps(read).encode("utf-8")).digest()
 
     def scanned(self, note):
         """What the scan reads of a note, as [(text, whether it only repeats the body)]: its body, then what the garden
         publishes of its front matter, as YAML gives it: the title, each tag, and the summary or the description that
         stands in for it (the first paragraph without its markup, so it can join what the body splits); then each of
-        them as_seen()."""
+        them as_seen(). The text of its drawings is image_matches()'s."""
         summary = _str(note.fm.get("summary"))
         read = [(FRONT_RE.sub("", note.text, count=1), False), (note.title, False)] + [(t, False) for t in note.tags] + [
             (summary, False) if summary else (first_paragraph(note.text, limit=len(note.text)), True)]
@@ -304,6 +317,17 @@ class Garden(Vault):
             seen = {(label, m.group(0)) for label, _, m in out}
         return out
 
+    def image_matches(self, note, checks):
+        """[(label, text, match, file)] of the checks over the text of the SVG images a note shows."""
+        out = []
+        for rel, _, full in self.drawings(note):
+            try:
+                text = images.words(rel, self.images.get(full)[0])
+            except (images.BadImage, OSError):
+                continue
+            out += [(label, text, m, rel) for label, rx in checks for m in rx.finditer(text)]
+        return out
+
     def errors(self, note):
         """The scan's error findings in what a note publishes (scanned()), in full: [(label, hit)], sorted. Cached per
         text."""
@@ -314,9 +338,10 @@ class Garden(Vault):
         checks = [(label, rx) for severity, label, rx in CHECKS if severity == "error"]
         if self.deny:
             checks.append((DENY_LABEL, self.deny))
-        matches = self.matches(note, checks)
-        found = sorted({(label, m.group(0)) for label, _, m in matches})
-        self._errors[note.rel] = (body_key, found, digest(matches))
+        matches, drawn = self.matches(note, checks), self.image_matches(note, checks)
+        found = sorted({(label, m.group(0)) for label, _, m in matches}) + \
+            sorted({(label, m.group(0) + IN_IMAGE + rel) for label, _, m, rel in drawn})
+        self._errors[note.rel] = (body_key, found, digest(matches + [t[:3] for t in drawn]))
         return found
 
     def hold_digest(self, note):
@@ -420,16 +445,19 @@ class Garden(Vault):
     # -- pre-publish scan ----------------------------------------------
 
     def scan_hits(self, note):
-        """What the pattern scan found in what a note publishes (scanned()), in full: [(severity, label, [text, ...])].
+        """What the pattern scan found in what a note publishes (scanned(), and the text of its SVG images, each with its
+        file's name), in full: [(severity, label, [text, ...])].
         The owner's page shows each one, and highlights those in the body."""
         key = self.scan_key(note)
         cached = self._hits.get(note.rel)
         if cached and cached[0] == key:
             return cached[1]
         checks = list(CHECKS) + ([("error", DENY_LABEL, self.deny)] if self.deny else [])
-        matches, out = self.matches(note, [(label, rx) for _, label, rx in checks]), []
+        pairs = [(label, rx) for _, label, rx in checks]
+        matches, drawn, out = self.matches(note, pairs), self.image_matches(note, pairs), []
         for severity, label, _ in checks:
-            hits = sorted({m.group(0) for found, _, m in matches if found == label})
+            hits = sorted({m.group(0) for found, _, m in matches if found == label}) + \
+                sorted({m.group(0) + IN_IMAGE + rel for found, _, m, rel in drawn if found == label})
             if hits:
                 out.append((severity, label, hits))
         self._hits[note.rel] = (key, out)
@@ -439,7 +467,8 @@ class Garden(Vault):
         self.index()
         found = []
         for severity, label, hits in self.scan_hits(note):
-            shown = ", ".join(h if severity == "warn" else h[:6] + "…" for h in hits[:4])
+            shown = ", ".join(h if severity == "warn" else re.sub(r"\A(.{6}).*?(?=%s|\Z)" % IN_IMAGE, r"\1…", h, flags=re.S)
+                              for h in hits[:4])
             found.append((severity, "%s (%d): %s" % (label, len(hits), shown)))
         words = self.word_count(note)
         if LONG_WORDS and words > LONG_WORDS:

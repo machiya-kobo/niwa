@@ -45,7 +45,7 @@ Every copy of an image that leaves your vault holds only the picture (0.26.0). T
 
 Niwa doesn't show an image it can't clean: a damaged file, an SVG with HTML inside, one over 20 MB (5 MB for an SVG), or a format other than PNG, JPEG, GIF, WebP and SVG. The note stays published without the picture, and its page tells you which file and why. Save the image again as a PNG or JPEG.
 
-The scan doesn't read the picture, nor the text in an SVG, so look at what they show before you publish.
+The scan reads the text in an SVG the note shows, and names the file: an address in a drawing holds the note like one in the text. It can't read what a photo or a screenshot shows, so look at those before you publish.
 
 ## Add short updates
 

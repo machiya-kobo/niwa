@@ -124,7 +124,6 @@ What it checks, in the whole file, front matter included:
 | `secret` | warning | a password or secret mentioned (`password:`, `api key=`) |
 | `email` | warning | an email address |
 | `local-name` | warning | a web address only your own network knows (`http://` and one word, or a name in `.local`, `.lan`, `.internal` or `.home.arpa`) |
-| `long-hex` | warning | 40 lowercase hex digits: a key fingerprint, or only a commit |
 | `dead-link` | warning | a link that answers 404, 410 or 451 |
 | `link-failed` | warning | a link that doesn't answer, or answers another 4xx or 5xx |
 

@@ -3090,7 +3090,10 @@ class GardenPostsTest(unittest.TestCase):
                            ("1. <pre>\n   x\ntext", "the HTML that starts on line 7 never closes, or closes outside its list"),
                            ("<!-- never closed", "the HTML that starts on line 7 never closes"),
                            ("- [x]: https://a.example/\ntext", "the link definition in a list or quote on line 7 runs into the text below it"),
-                           ("> a\n<b>\ntext", "the HTML on line 8 runs into the list or quote above it"),
+                           ("> a\n<b>\ntext", "the HTML on line 8 runs into the text above it"),
+                           ("[x]: /u\n---\ntext", "the link definition on line 7 has a line of dashes right under it"),
+                           ("[x]: /u\n<b>\ntext", "the HTML on line 8 runs into the text above it"),
+                           ("> a\n     b\ntext", "the indented line 8 runs into the list or quote above it"),
                            ("| a | b |\n|---|---|\n| c | d |\n---", "the table that starts on line 7 runs into a line of dashes"),
                            ("##Private", "the page shows line 7 as a heading and Obsidian doesn't"),
                            ("<h2>Private</h2>", "the page shows line 7 as a heading and Obsidian doesn't")):
@@ -3287,7 +3290,8 @@ class VisibleTest(unittest.TestCase):
         for body, plain in (("- [x]: zqhidden\n- b", "- \n- b"), ("> [x]: zqhidden\n> b", "> \n> b"),
                             ("1. a\n\n    [x]: https://zqhidden.example 'zqhidden'\n", None), ("> - [x]: zqhidden", None),
                             ("- a\n\n    > [x]: zqhidden\n", None), ("> [x]:\n> zqhidden\n", None), ("* [x y]: <zqhidden> (zqhidden)", None),
-                            ("- [ ] `[x]` b\n\n[x]: zqhidden\n", None), ("[a\nb]: zqhidden\n\ntext", None), ("+ + [x]: zqhidden", None)):
+                            ("- [ ] `[x]` b\n\n[x]: zqhidden\n", None), ("[a\nb]: zqhidden\n\ntext", None), ("+ + [x]: zqhidden", None),
+                            ("\t[x]:\n[x]:\n    zqhidden\n# h", None)):
             v = visible.read(body)                                                      # 0.26.0: unused, in a list or a quote
             self.assertNotIn(self.HID, visible.page_html(body), body)
             self.assertNotIn(self.HID, v.plain + v.markdown if v.exact else v.plain, body)
@@ -4291,14 +4295,14 @@ class ScanLinesTest(unittest.TestCase):
         for address in ("172.16.4.5", "172.31.0.1", "169.254.1.1"):
             self.assertEqual(rules("At %s." % address), [("error", "address")], address)
         for fine in ("172.15.4.5", "172.32.0.1", "mht_\u2026 and mch_ tokens", "sk-ant and sk-learn", "ghost_writers_unite", "eyJhbGci",
-                     "http://localhost:8080/x", "https://example.com/", "http://192.0.2.1/", "deadbeef"):
+                     "http://localhost:8080/x", "https://example.com/", "http://192.0.2.1/", "deadbeef", "at " + "0a1b" * 10):
             self.assertEqual(rules(fine), [], fine)
 
-    def test_a_name_on_a_local_network_and_a_long_hex_number_warn(self):
+    def test_a_name_on_a_local_network_warns(self):
         import garden as g
         import check
         for text, rule in (("See http://kiln/x.", "local-name"), ("See <https://kiln:8080>.", "local-name"), ("At http://kiln.", "local-name"),
-                           ("http://kiln.home.arpa/", "local-name"), ("http://kiln.local", "local-name"), ("At " + "0a1b" * 10, "long-hex")):
+                           ("http://kiln.home.arpa/", "local-name"), ("http://kiln.local", "local-name")):
             self.assertEqual([f[1:3] for f in g.scan_lines(text)], [("warn", rule)], text)
             self.assertEqual(check.scan(text, None)[0]["severity"], "warning")
 
@@ -6109,7 +6113,7 @@ class ServedImagesTest(unittest.TestCase):
         h.rfile, h.wfile = io.BytesIO(("gemini://garden.test/a/" + rel + "\r\n").encode()), io.BytesIO()
         h.handle()
         head, _, body = h.wfile.getvalue().partition(b"\r\n")
-        self.assertIn(head, (b"20 image/jpeg", b"51 not found"))
+        self.assertIn(head, (b"20 image/jpeg", b"20 image/svg+xml", b"51 not found"))
         out["gemini"] = body if head.startswith(b"20") else None
         said = SweepFixesTest.gopher("/a/" + rel).encode("latin-1")
         out["gopher"] = None if said.startswith(b"3not found") else said
@@ -6135,6 +6139,35 @@ class ServedImagesTest(unittest.TestCase):
         text = smallweb.to_gemtext(niwa.garden, niwa.garden.get("Notes/Photos"))
         self.assertIn("=> /a/Notes/photo.jpg image: photo.jpg", text)
         self.assertNotIn("=> /a/Notes/broken.jpg", text)
+
+    def test_the_scan_reads_the_text_of_a_drawing_a_note_shows(self):
+        g = niwa.garden
+        svg = '<svg xmlns="http://www.w3.org/2000/svg"><metadata>10.0.0.5</metadata>%s</svg>'
+        full = self.file("Notes/plan.svg", (svg % "<text>The kiln, mail kiln@example.org</text>").encode())
+        self.made.append(write_note("Notes/Plan.md", "---\ntitle: Plan\npublish: true\n---\nThe plan: ![[plan.svg]]\n"))
+        self.assertTrue(g.get("Notes/Plan").published)                               # its metadata goes to nobody
+        self.assertIn(("warn", "email address (1): kiln@example.org in the image Notes/plan.svg"), g.check(g.get("Notes/Plan")))
+        for text in ("<text>At 192.168.1.5</text>", "<text><tspan>192.168.</tspan>\n  <tspan>1.5</tspan></text>"):
+            self.file("Notes/plan.svg", (svg % text).encode())
+            g.revision += "x"
+            n = g.get("Notes/Plan")
+            self.assertFalse(n.published, text)
+            self.assertEqual(g.held[n.rel], [("LAN or tailnet address", "192.168.1.5 in the image Notes/plan.svg")])
+            self.assertIn(("error", "LAN or tailnet address (1): 192.16… in the image Notes/plan.svg"), g.check(n))
+            self.assertEqual(self.everywhere("Notes/plan.svg")["public"], None)
+        self.assertIn("192.168.1.5 in the image Notes/plan.svg", self.web("/n/Notes/Plan", True)[2].decode())
+        first = g.hold_digest(n)
+        niwa.state.ack(n.rel, first, "owner@test")                                        # published anyway
+        g.revision += "x"
+        self.assertTrue(g.get("Notes/Plan").published)
+        self.file("Notes/plan.svg", (svg % "<text>At 192.168.1.50</text>").encode())      # another one: a new finding
+        g.revision += "x"
+        self.assertNotEqual(g.hold_digest(g.get("Notes/Plan")), first)
+        self.assertFalse(g.get("Notes/Plan").published)
+        with open(full, "wb") as f:                                                       # one nobody gets isn't scanned
+            f.write(b"<svg>192.168.1.5")
+        g.revision += "x"
+        self.assertTrue(g.get("Notes/Plan").published)
 
     def test_a_file_changed_after_it_was_cached(self):
         address = lambda: re.search(r"/a/Notes/photo\.jpg\?v=\w+", self.web("/n/Notes/Photos")[2].decode()).group(0)
@@ -6430,6 +6463,9 @@ class BlogPromoteTest(unittest.TestCase):
         self.made.pop()
         self.image_note(("plan.svg", b'<svg xmlns="http://www.w3.org/2000/svg"><!-- 10.0.0.5 --><path d="M10.1.2.3"/>'
                                      b'<text>At 192.168.1.20</text><text>kiln.example-tail.ts.net</text></svg>'))
+        self.assertEqual(self.press("Notes/Photos")[0], 409)                            # the garden holds it already
+        niwa.state.ack("Notes/Photos.md", niwa.garden.hold_digest(self.note("Notes/Photos")), "owner@test")
+        niwa.garden.revision += "x"                                                    # accepted there; not for the blog
         d = self.build("Notes/Photos")
         self.assertEqual([f[:4] for f in d.found], [
             (0, "error", "address", "a LAN or tailnet address in the text of an SVG image"),

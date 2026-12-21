@@ -321,13 +321,16 @@ def reference(el, value):
 
 
 def words(name, data):
-    """The text a cleaned SVG still has, one piece a line: what it shows, its names, its links. "" for other images."""
+    """The text a cleaned SVG still has, one piece a line: what it shows, its names, its links; and each text it draws in
+    pieces, in one. "" for other images."""
     if data[:4] in (b"\x89PNG", b"RIFF", b"GIF8") or data[:2] == b"\xff\xd8" or not name.lower().endswith(".svg"):
         return ""
     out = []
     for el in ET.fromstring(data).iter():
         out += [el.text, el.tail]
         out += [v for k, v in el.attrib.items() if k not in SHAPES and not v.strip().lower().startswith("data:")]
+        if el.tag == "{%s}text" % SVG and len(el):
+            out.append(re.sub(r"\s*\n\s*", "", "".join(el.itertext())))
     return "\n".join(t.strip() for t in out if t and t.strip())
 
 
