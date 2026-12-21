@@ -3,7 +3,7 @@
 build() makes the draft from what the garden already publishes of the note, and nothing else:
 
   _drafts/<slug>.md        the slug from the blog's slugify of the note's title (blog.slugify, as prepare does)
-  _attachments/<file>      each image the copied part embeds, its bytes as the vault has them
+  _attachments/<file>      each image the copied part embeds, without its location, camera and other data (images.py)
 
 The draft's front matter is `title` (quoted), `description` (the note's summary, quoted, or empty), `category` (empty:
 prepare refuses until the owner fills it in), `tags` (one line, lowercase, only [a-z0-9-] tags, so nested ones such
@@ -21,7 +21,8 @@ what the note's web page doesn't show: comments, scripts, forms (Garden.visible)
   - a first line that is the note's title as a # heading is dropped: the post's title is its heading.
 
 The draft and its file names go through the scan the Blog tab and `niwa check` use (blog.findings), and two checks of its
-own (copied()): Liquid is an error, since Jekyll would run it, in code too, and other HTML a warning. An error refuses.
+own (copied()): Liquid is an error, since Jekyll would run it, in code too, and other HTML a warning. So does the text in
+an SVG. An error refuses.
 build() only reads: blogpublish.Publisher.promote writes, after its own checks.
 """
 import hashlib
@@ -33,6 +34,7 @@ from vaultkit import EMBED_RE, FRONT_RE, IMAGE_EXT, LINK_RE, MDIMG_RE, _str
 
 import blog as blog_mod
 import garden as garden_mod
+import images as images_mod
 import visible
 from blogpublish import Refused
 
@@ -119,7 +121,11 @@ def build(note, garden, posts, deny=None):
             return ""
         if base not in images:
             with open(full, "rb") as f:
-                images[base] = f.read()
+                data = f.read()
+            try:
+                images[base] = images_mod.clean(base, data)
+            except images_mod.BadImage as err:
+                raise Refused(409, "Niwa can't take the hidden data out of %s: %s" % (base, err)) from None
         alt = re.sub(r"\s+", " ", (alt or "").replace("|", " ")).strip() or plain_words(base)
         return "![[%s|%s]]" % (base, alt)
 
@@ -186,7 +192,9 @@ def scan(draft, deny=None):
     import check
     post = blog_mod.classify(draft.path, draft.text, False)
     found = blog_mod.findings(post, deny)
-    for path, _ in draft.files:
-        for _, sev, rule, message in garden_mod.scan_lines(path.split("/", 1)[1], deny):
-            found.append((0, "error" if rule in check.PUBLIC_ERRORS else sev, rule, "%s in a file name" % message, ""))
+    for path, data in draft.files:
+        name = path.split("/", 1)[1]
+        for text, where in ((name, "a file name"), (images_mod.words(name, data), "the text of an SVG image")):
+            for f in sorted({(sev, rule, message) for _, sev, rule, message in garden_mod.scan_lines(text, deny)}):
+                found.append((0, "error" if f[1] in check.PUBLIC_ERRORS else f[0], f[1], "%s in %s" % (f[2], where), ""))
     return found

@@ -6,12 +6,14 @@ every write test also proves commit, rebase and push over borrowed objects and a
 Run in the image (the host lacks markdown/pyyaml):
   docker build -t niwa-test app && docker run --rm --user 1000:1000 -v "$PWD":/n -w /n --entrypoint python3 niwa-test -m unittest discover -s tests
 """
+import base64
 import http.server
 import io
 import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -22,6 +24,7 @@ from unittest import mock
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TMP = tempfile.mkdtemp()
@@ -51,9 +54,21 @@ with open(os.path.join(src, ".board", "events", "2026-09.jsonl"), "w") as f:    
     f.write(json.dumps({"ts": "2026-09-20T10:00:00Z", "card": "x", "type": "suggest", "actor": "a", "agent": "agent-a",
                         "path": "Notes/Paper lanterns.md", "body": "nice"}) + "\n")
     f.write(json.dumps({"ts": "2026-09-20T10:00:00Z", "card": "x", "type": "move", "actor": "a"}) + "\n")
+
+
+def png_part(kind, body=b""):
+    return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+
+def png(grey=0, *more):
+    """A whole one-pixel PNG, with any more parts before its picture."""
+    return b"".join((b"\x89PNG\r\n\x1a\n", png_part(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0)), *more,
+                     png_part(b"IDAT", zlib.compress(bytes([0, grey]))), png_part(b"IEND")))
+
+
 for rel in ("Archive/old.png", "Notes/lantern.png"):                                # attachments
     with open(os.path.join(src, "personal", rel), "wb") as f:
-        f.write(b"\x89PNG\r\n\x1a\n")
+        f.write(png())
 os.makedirs(os.path.join(src, "scripts"))                                        # outside the sparse cone
 with open(os.path.join(src, "scripts", "tool.sh"), "w") as f:
     f.write("echo hi\n")
@@ -5587,6 +5602,98 @@ class BlogCrossLinksTest(unittest.TestCase):
         self.assertEqual((git(niwa.garden.repo, "status", "--porcelain"), git(self.blog.path, "for-each-ref")), before)
 
 
+class ImagesTest(unittest.TestCase):
+    """0.26.0: images.clean keeps the parts a picture is drawn from, byte for byte, and drops the rest."""
+    TIFF = b"II*\0" + struct.pack("<IHHHIHHHHIII", 8, 2, 0x0112, 3, 1, 6, 0, 0x8825, 4, 1, 99, 0) + b"GPS HERE"
+    TURN = b"MM\0*" + struct.pack(">IHHHIHHI", 8, 1, 0x0112, 3, 1, 6, 0, 0)            # which way up, and nothing else
+
+    def clean(self, data, name="x"):
+        import images
+        new = images.clean(name, data)
+        self.assertEqual(images.clean(name, new), new)                                  # cleaned twice is cleaned once
+        return new
+
+    def bad(self, data, why, name="x"):
+        import images
+        with self.assertRaises(images.BadImage) as cm:
+            images.clean(name, data)
+        self.assertIn(why, str(cm.exception))
+
+    def test_png(self):
+        keep = png_part(b"gAMA", b"\0\0\xb1\x8f")
+        self.assertEqual(self.clean(png(5, keep, png_part(b"iTXt", b"XML:com.adobe.xmp\0"), png_part(b"tIME", b"1234567"),
+                                        png_part(b"zTXt", b"x"), png_part(b"prVt", b"x")) + b"after the end"), png(5, keep))
+        self.assertEqual(self.clean(png(5, png_part(b"eXIf", self.TIFF))), png(5, png_part(b"eXIf", self.TURN)))
+        self.assertEqual(self.clean(png(5, png_part(b"eXIf", b"no TIFF"))), png(5))
+        self.bad(png(5, png_part(b"CgBI", b"x")), "a part Niwa doesn't know")
+        self.bad(png()[:8] + png_part(b"IDAT") + png_part(b"IEND"), "cut short")
+        for cut in range(8, len(png())):
+            self.bad(png()[:cut], "cut short")
+
+    def test_jpeg(self):
+        part = lambda marker, body: b"\xff" + bytes([marker]) + struct.pack(">H", len(body) + 2) + body
+        table, frame, icc = part(0xDB, b"q" * 65), part(0xC2, b"f" * 15), part(0xE2, b"ICC_PROFILE\0\1\1p")
+        adobe, scan = part(0xEE, b"Adobe\0d\0\0\0\0\1"), part(0xDA, b"s" * 10) + b"data\xff\x00\xff\xd3more"
+        jfif = b"JFIF\0\1\2\1\0H\0H"
+        picture = icc + adobe + table + frame + scan + part(0xC4, b"h" * 20) + scan
+        dirty = (b"\xff\xd8" + part(0xE0, jfif + b"\1\1RGB") + part(0xE0, b"JFXX\0thumb") + part(0xE1, b"Exif\0\0" + self.TIFF)
+                 + part(0xE1, b"http://ns.adobe.com/xap/1.0/\0<x/>") + part(0xE2, b"MPF\0x") + part(0xED, b"Photoshop 3.0\0IPTC")
+                 + part(0xFE, b"a comment") + b"\xff\xff" + picture + b"\xff\xd9" + b"\xff\xd8 a second picture \xff\xd9")
+        self.assertEqual(self.clean(dirty), b"\xff\xd8" + part(0xE0, jfif + b"\0\0") + part(0xE1, b"Exif\0\0" + self.TURN)
+                         + picture + b"\xff\xd9")
+        self.assertEqual(self.clean(b"\xff\xd8" + frame + scan + b"\xff\xd9"), b"\xff\xd8" + frame + scan + b"\xff\xd9")
+        self.bad(b"\xff\xd8" + frame + scan, "cut short")
+        self.bad(b"\xff\xd8" + frame + b"\xff\xd9", "no picture")
+        self.bad(b"\xff\xd8" + frame + b"junk" + scan + b"\xff\xd9", "cut short")
+
+    def test_gif(self):
+        head, colors = b"GIF89a\1\0\1\0\x80\0\0", b"\0\0\0\xff\xff\xff"
+        loop, control = b"!\xff\x0bNETSCAPE2.0\3\1\5\0\0", b"!\xf9\4\0\x0a\0\0\0"
+        frame = b",\0\0\0\0\1\0\1\0\0\2\2L\1\0"
+        dirty = (head + colors + loop + b"!\xfe\5notes\0" + b"!\xff\x0bXMP DataXMP\3<x>\0" + control + frame
+                 + control + b"!\1\1t\0" + frame + b";after the end")
+        self.assertEqual(self.clean(dirty), head + colors + loop + control + frame + frame + b";")
+        self.bad(head + colors + frame, "cut short")
+        self.bad(head + colors + b";", "no picture")
+
+    def test_webp(self):
+        part = lambda kind, body: kind + struct.pack("<I", len(body)) + body + b"\0" * (len(body) % 2)
+        riff = lambda *parts: b"RIFF" + struct.pack("<I", 4 + len(b"".join(parts))) + b"WEBP" + b"".join(parts)
+        size, icc = b"\0\0\0\1\0\0\1\0\0", part(b"ICCP", b"icc")
+        frame = lambda *more: part(b"ANMF", b"p" * 16 + part(b"VP8 ", b"odd") + b"".join(more))
+        dirty = riff(part(b"VP8X", b"\x2e" + size), icc, part(b"ANIM", b"a" * 6), frame(part(b"note", b"x")),
+                     part(b"EXIF", b"Exif\0\0" + self.TIFF), part(b"XMP ", b"<x/>"), part(b"what", b"x"))
+        self.assertEqual(self.clean(dirty + b"tail"), riff(part(b"VP8X", b"\x2a" + size), icc, part(b"ANIM", b"a" * 6), frame(),
+                                                         part(b"EXIF", self.TURN)))
+        self.assertEqual(self.clean(riff(part(b"VP8X", b"\x0c" + size), part(b"VP8L", b"x"), part(b"EXIF", b"?"))),
+                         riff(part(b"VP8X", b"\0" + size), part(b"VP8L", b"x")))
+        self.bad(dirty[:60], "cut short")
+
+    def test_svg(self):
+        import images
+        inside = lambda data: b"data:image/png;base64," + base64.b64encode(data)
+        svg = lambda body, more=b"": b'<svg xmlns="http://www.w3.org/2000/svg" ' + more + b">" + body + b"</svg>\n"
+        dirty = (b'<?xml version="1.0"?><!DOCTYPE svg PUBLIC "a" "b"><!-- by me -->'
+                 b'<svg xmlns="http://www.w3.org/2000/svg" xmlns:i="http://www.inkscape.org/namespaces/inkscape" '
+                 b'xmlns:x="http://www.w3.org/1999/xlink" i:export-filename="/home/me/x.png" content="the source" data-name="L" '
+                 b'viewBox="0 0 9 9" onload="run()"><metadata>me</metadata>A<script>run()</script>B<i:view/>C<!-- no -->D'
+                 b'<style>a{fill:red}</style><g id="g"/><use x:href="#g"/><image x:href="file:///home/me/x.png"/><image href="'
+                 + inside(png(1, png_part(b"tEXt", b"GPS"))) + b'"/><a href="https://example.com/"><text>Hi</text></a></svg>')
+        want = svg(b'ABCD<style>a{fill:red}</style><g id="g" /><use xlink:href="#g" /><image /><image href="' + inside(png(1))
+                   + b'" /><a href="https://example.com/"><text>Hi</text></a>',
+                   b'xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 9 9"')
+        self.assertEqual(self.clean(dirty, "x.svg"), want)
+        self.assertEqual(images.words("x.svg", want).split("\n"), ["ABCD", "a{fill:red}", "g", "#g", "https://example.com/", "Hi"])
+        self.assertEqual(images.words("x.png", png()), "")
+        for body, why in ((b"<foreignObject/>", "HTML inside"), (b"<g>", "XML can't be read"),
+                          (b'<image href="data:image/svg+xml,x"/>', "a file inside"), (b'<image href="%s"/>' % inside(b"x"), "isn't a PNG"),
+                          (b"<style>a{background:url(%s)}</style>" % inside(png()), "inside a style")):
+            self.bad(svg(body), why, "x.svg")
+        self.bad(b'<!DOCTYPE svg [<!ENTITY a "b">]>' + svg(b"&a;"), "defines entities", "x.svg")
+        self.bad(b"<svg/>", "isn't an SVG drawing", "x.svg")
+        self.bad(svg(b""), "isn't a PNG, JPEG, GIF, WebP or SVG image", "x.png")
+
+
 class BlogPromoteTest(unittest.TestCase):
     """0.25.0: Promote to post (blogpromote.py builds the draft, blogpublish.Publisher.promote writes it): a published
     garden note becomes a new draft on the blog's main, in one commit that only adds files, after a confirmation that
@@ -5620,7 +5727,7 @@ class BlogPromoteTest(unittest.TestCase):
         root = niwa.garden.root
         self.made = [write_note("Notes/Washi paper.md", self.WASHI),
                      write_note("Notes/Unplanted.md", "---\ntitle: Unplanted\n---\nNot in the garden.\n")]
-        for rel, data in (("Notes/frame-photo_02.png", b"\x89PNG frame"), ("Notes/rice paper.png", b"\x89PNG rice")):
+        for rel, data in (("Notes/frame-photo_02.png", png(1)), ("Notes/rice paper.png", png(2))):
             with open(os.path.join(root, rel), "wb") as f:
                 f.write(data)
             self.made.append(os.path.join(root, rel))
@@ -5682,9 +5789,9 @@ class BlogPromoteTest(unittest.TestCase):
         self.assertEqual(d.text, self.WANT)
         root = niwa.garden.root
         self.assertEqual(d.files, [("_drafts/washi-paper.md", self.WANT.encode()),
-                                   ("_attachments/frame-photo_02.png", b"\x89PNG frame"),
+                                   ("_attachments/frame-photo_02.png", png(1)),
                                    ("_attachments/lantern.png", open(os.path.join(root, "Notes/lantern.png"), "rb").read()),
-                                   ("_attachments/rice paper.png", b"\x89PNG rice")])
+                                   ("_attachments/rice paper.png", png(2))])
         fm, ok = self.bm.front_matter(d.text)
         self.assertTrue(ok)
         self.assertEqual(fm, {"title": "Washi paper", "description": 'Which paper lets the "light" through.',
@@ -5751,7 +5858,7 @@ class BlogPromoteTest(unittest.TestCase):
     def test_the_draft_and_its_file_names_go_through_the_blogs_scan(self):
         root = niwa.garden.root
         with open(os.path.join(root, "Notes", "kiln.example-tail.ts.net.png"), "wb") as f:
-            f.write(b"\x89PNG")
+            f.write(png())
         self.made.append(os.path.join(root, "Notes", "kiln.example-tail.ts.net.png"))
         self.made.append(write_note("Notes/Kiln.md", "---\ntitle: Kiln\npublish: true\n---\nIts page: kiln.example-tail.ts.net."
                                     "\n\nMail maker@example.org.\n\n![[kiln.example-tail.ts.net.png|the kiln]]\n"))
@@ -5804,6 +5911,47 @@ class BlogPromoteTest(unittest.TestCase):
                           note("One <!-- x --> two.\n"))
         niwa.garden._visible.clear()
 
+    def image_note(self, *files):
+        """A published note that shows these images, (name, bytes) each, in the vault's Notes folder."""
+        for name, data in files:
+            path = os.path.join(niwa.garden.root, "Notes", name)
+            with open(path, "wb") as f:
+                f.write(data)
+            if path not in self.made:
+                self.made.append(path)
+        self.made.append(write_note("Notes/Photos.md", "---\ntitle: Photos\npublish: true\n---\n%s\n" % " ".join(
+            "![[%s]]" % name for name, _ in files)))
+        niwa.garden.revision += "x"
+
+    def test_an_image_goes_to_the_blog_without_its_hidden_data(self):
+        """0.26.0: the draft, the confirmation's sizes and the commit have the picture only; the vault's file stays."""
+        told = png(3, png_part(b"tEXt", b"Comment\0at 192.168.1.20"), png_part(b"eXIf", b"MM GPS"))
+        self.image_note(("told.png", told + b"tail"))
+        self.assertEqual(self.build("Notes/Photos").files[1], ("_attachments/told.png", png(3)))
+        self.assertIn("told.png</code> %d bytes" % len(png(3)), self.press("Notes/Photos")[1])
+        self.assertEqual(self.confirm("Notes/Photos")[0], 200)
+        blob = subprocess.run(["git", "--git-dir", self.url[len("file://"):], "cat-file", "blob", "main:_attachments/told.png"],
+                              capture_output=True, check=True).stdout
+        self.assertEqual(blob, png(3))
+        with open(os.path.join(niwa.garden.root, "Notes", "told.png"), "rb") as f:
+            self.assertEqual(f.read(), told + b"tail")
+
+    def test_an_image_niwa_cant_clean_refuses_and_an_svgs_text_is_scanned(self):
+        before = remote_refs(self.url)
+        self.image_note(("cut.png", png()[:-14]))
+        status, body, _ = self.press("Notes/Photos")
+        self.assertEqual(status, 409)
+        self.assertIn("take the hidden data out of cut.png: it is cut short or damaged. Nothing was written.", body)
+        self.made.pop()
+        self.image_note(("plan.svg", b'<svg xmlns="http://www.w3.org/2000/svg"><!-- 10.0.0.5 --><path d="M10.1.2.3"/>'
+                                     b'<text>At 192.168.1.20</text><text>kiln.example-tail.ts.net</text></svg>'))
+        d = self.build("Notes/Photos")
+        self.assertEqual([f[:4] for f in d.found], [
+            (0, "error", "address", "a LAN or tailnet address in the text of an SVG image"),
+            (0, "error", "tailnet-name", "a tailnet name in the text of an SVG image")])
+        self.assertEqual(self.press("Notes/Photos", confirm="1", digest=d.digest)[0], 422)
+        self.assertEqual(remote_refs(self.url), before)
+
     # -- the button and the confirmation ---------------------------------------------------------------------------
 
     def test_the_button_on_a_published_notes_owner_page_with_the_key_only(self):
@@ -5830,8 +5978,8 @@ class BlogPromoteTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("<h2>Promote Washi paper to a Post?</h2>", body)
         self.assertIn('<ul class="bfiles"><li><code>_drafts/washi-paper.md</code></li><li><code>_attachments/'
-                      'frame-photo_02.png</code> 10 bytes</li>', body)
-        self.assertIn("<li><code>_attachments/rice paper.png</code> 9 bytes</li></ul>", body)
+                      'frame-photo_02.png</code> %d bytes</li>' % len(png(1)), body)
+        self.assertIn("<li><code>_attachments/rice paper.png</code> %d bytes</li></ul>" % len(png(2)), body)
         self.assertIn("The check found nothing.", body)
         self.assertIn('<pre class="bdraft"><code><span>---</span><span>title: &quot;Washi paper&quot;</span>', body)
         self.assertIn("<span>![[lantern.png|lantern]] ![[lantern.png|lantern]]", body)

@@ -7,6 +7,7 @@
 - `app/blogcards.py` — each held post's publish-approval state, read from the blog host's `_preview/publish.json` in the background and shown on the Blog tab ([blog.md](blog.md))
 - `app/blogpublish.py` — Niwa's two writes to the blog, as one commit each pushed to `main` with their own key and verbs: Publish's `published: true` on a draft ([blog.md](blog.md#publish-a-draft)) and Promote to post's new draft, added and never overwriting a file ([blog.md](blog.md#promote-a-note-to-a-post))
 - `app/blogpromote.py` — Promote to post's draft, built from a published note: the garden's part of it in the blog's format, its images and the scan ([blog.md](blog.md#promote-a-note-to-a-post))
+- `app/images.py` — an image without its hidden data (place, camera, comments), for the copy Promote makes
 - `app/blogrefs.py` — the blog on the owner's own pages, read-only: where a post's title links (the public blog, else its preview), for the Stream's blog entries, and the links between notes and posts both ways ("Cited in the Blog", "Linked from the garden"), worked out from the blog clone and the garden's index ([blog.md](blog.md#links-between-the-garden-and-the-blog))
 - `app/check.py` — `niwa check FILE...` (`python3 app/niwa.py check`): the pre-publish scan and the link check on files, for a blog's prepare step ([blog.md](blog.md))
 - `app/garden.py` — the garden over [vaultkit](https://github.com/machiya-kobo/machiya/blob/main/docs/vaultkit.md)'s `Vault`: published notes, relations, the pre-publish check, the queue
