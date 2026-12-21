@@ -8,15 +8,22 @@
 
 The posts are invented (a paper-lantern workshop, like the sample vault) and cover every state of Machiya's
 docs/contracts/blog.md: two drafts (one ready, its tags a YAML list), a held post, an unpublishing one, live posts
-(one an old .html) and what Niwa passes over (a template, a sync-conflict copy, pages). `publish` is what the public
-host would serve: main without the drafts and without what says `published: false`, except the post being withdrawn,
-which is still there. <dir> must not exist. The commits are made by "Machiya Demo" with your git config left out.
+(one an old .html, one that cites two of the sample vault's notes with a link to their public garden page at
+garden.example.com and a [[wikilink]]) and what Niwa passes over (a template, a sync-conflict copy, pages). `publish`
+is what the public host would serve: main without the drafts and without what says `published: false`, except the
+post being withdrawn, which is still there. <dir> must not exist. The commits are made by "Machiya Demo" with your git config left out.
 """
 import os
 import subprocess
 import sys
 
 LIVE = {
+    "_posts/2026/2026-12-16-choosing-washi.md":         # cites the sample vault's Washi paper and Glue and paste
+        "---\nlayout: post\ntitle: \"Choosing washi\"\ndescription: \"Which paper lets the light through.\"\n"
+        "category: crafts\ntags: washi paper\n---\n\n"
+        "Thin kozo paper lets the most light through. My garden note on "
+        "[washi paper](https://garden.example.com/n/Notes/Washi%20paper) has the weights, and [[Glue and paste]] has "
+        "the paste.\n",
     "_posts/2026/2026-11-02-folding-a-paper-lantern.md":
         "---\nlayout: post\ntitle: \"Folding a paper lantern\"\ndescription: \"How the ribs go in, one fold at a time.\"\n"
         "category: crafts\ntags: lanterns paper washi\nredirect_from: /folding-a-paper-lantern/\n---\n\n"

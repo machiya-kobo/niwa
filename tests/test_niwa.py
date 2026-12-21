@@ -2943,7 +2943,7 @@ class PublicGardenTest(unittest.TestCase):
                  "blog.sentinel")
 
     BLOG = ("Washi glue", "The first lantern", "A stand for the lantern", "Night market", "Folding a paper lantern",
-            "Bamboo ribs", "Old workshop notes", 'href="/blog"', "_drafts", "_posts")     # the blog's, with one on
+            "Bamboo ribs", "Old workshop notes", "Choosing washi", 'href="/blog"', "_drafts", "_posts")  # the blog's, with one on
 
     @classmethod
     def setUpClass(cls):
@@ -3097,7 +3097,7 @@ class PublicGardenTest(unittest.TestCase):
                      'href="https://garden.example/n/Notes/Public%20lantern">Public Page</a>', 'href="/blog"'):
             self.assertIn(want, body)
         _, blog = req("/blog")
-        for want in self.BLOG[:7] + ('href="/blog" class="here"', "blog.sentinel.example/preview/blog/2026/washi-glue/"):
+        for want in self.BLOG[:8] + ('href="/blog" class="here"', "blog.sentinel.example/preview/blog/2026/washi-glue/"):
             self.assertIn(want, blog)
 
     def test_public_pages_carry_nothing_of_the_owners(self):
@@ -3852,7 +3852,8 @@ class BlogSourceTest(unittest.TestCase):
                               "/blog/2026/the-first-lantern/")],
             "ready": [("_drafts/Lantern stand.md", "A stand for the lantern", "2026-12-20", "/blog/2026/lantern-stand/")],
             "draft": [("_drafts/Night market.md", "Night market", "2026-12-21", "/blog/2026/night-market/")],  # no date: today
-            "live": [("_posts/2026/2026-11-02-folding-a-paper-lantern.md", "Folding a paper lantern", "2026-11-02",
+            "live": [("_posts/2026/2026-12-16-choosing-washi.md", "Choosing washi", "2026-12-16", "/blog/2026/choosing-washi/"),
+                     ("_posts/2026/2026-11-02-folding-a-paper-lantern.md", "Folding a paper lantern", "2026-11-02",
                       "/blog/2026/folding-a-paper-lantern/"),
                      ("_posts/2026/2026-10-14-bamboo-ribs.md", "Bamboo ribs", "2026-10-14", "/blog/2026/bamboo-ribs/"),
                      ("_posts/2025/2025-06-01-a-trip-to-kyoto.md", "A trip to Kyoto", "2025-06-01", "/blog/2025/a-trip-to-kyoto/"),
@@ -3866,7 +3867,7 @@ class BlogSourceTest(unittest.TestCase):
         self.assertEqual((stand.tags, stand.category, stand.description), (["cedar", "joinery"], "woodwork",
                                                                            "Cedar, two joints, no nails."))
         with mock.patch.object(self.blog_mod, "LIVE_ROWS", 2):
-            self.assertEqual([p.slug for p in b.listed()["live"]], ["folding-a-paper-lantern", "bamboo-ribs"])
+            self.assertEqual([p.slug for p in b.listed()["live"]], ["choosing-washi", "folding-a-paper-lantern"])
 
     def test_a_drafts_slug_is_the_one_prepare_would_make(self):
         import datetime
@@ -4103,7 +4104,7 @@ class BlogTabTest(unittest.TestCase):
     """/blog: the blog's drafts and posts on the owner's pages, by state, with findings and preview links; never on the
     public garden, Gemini or Gopher."""
     TITLES = ("Washi glue", "The first lantern", "A stand for the lantern", "Night market", "Folding a paper lantern",
-              "Bamboo ribs", "A trip to Kyoto", "Old workshop notes")
+              "Bamboo ribs", "A trip to Kyoto", "Old workshop notes", "Choosing washi")
 
     @classmethod
     def setUpClass(cls):
@@ -4158,7 +4159,7 @@ class BlogTabTest(unittest.TestCase):
         self.assertIn('href="https://preview.example/blog/%s/night-market/"' % datetime_today()[:4], draft)
         self.assertIn('Line 8: a dead link (HTTP 410) <span class="url">https://market.example.net/stalls</span>', draft)
         live = self.section(body, "live")
-        for title in ("Folding a paper lantern", "Bamboo ribs", "A trip to Kyoto", "Old workshop notes"):
+        for title in ("Choosing washi", "Folding a paper lantern", "Bamboo ribs", "A trip to Kyoto", "Old workshop notes"):
             self.assertIn(title, live)
         self.assertIn("a dead link (HTTP 404)", live)                                  # live posts: links only
         self.assertEqual(live.count("Clean"), 0)
