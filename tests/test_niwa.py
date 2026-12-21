@@ -3651,6 +3651,30 @@ class HoldTest(unittest.TestCase):
         niwa.garden.refresh_holds()
         self.assertFalse(niwa.garden.get("Notes/Box").published)
 
+    def test_the_scan_reads_the_front_matter_the_garden_publishes(self):
+        """0.25.1: the title, the summary (or the description that stands in for it) and the tags, as YAML gives them."""
+        import garden as g
+        niwa.garden.deny = g.deny_re(["workshop"])
+        for front, label in (("title: Box at 192.168.1.20\n", "LAN or tailnet address"),
+                             ('title: Box\nsummary: "Runs on 192.168.1.\\x320"\n', "LAN or tailnet address"),
+                             ("title: Box\nsummary: >\n  Its key is\n  tskey-auth-EXAMPLE.\n", "token or private key"),
+                             ("title: Box\ntags: [topic/box, topic/10.0.0.2]\n", "LAN or tailnet address"),
+                             ("title: Box\ntags: workshop\n", g.DENY_LABEL)):
+            with open(self.path, "w") as f:
+                f.write("---\n%spublish: true\n---\nA plain box.\n" % front)
+            niwa.garden.revision += "x"
+            n = niwa.garden.get("Notes/Box")
+            self.assertFalse(n.published, front)
+            self.assertEqual([found for found, _ in niwa.garden.held[n.rel]], [label])
+            self.assertEqual([(sev, found) for sev, found, _ in niwa.garden.scan_hits(n)], [("error", label)])
+            self.assertIn("Publish with 1 error", req("/n/Notes/Box")[1])
+        with open(self.path, "w") as f:                        # what isn't published (another key) doesn't count
+            f.write("---\ntitle: Box\nhost: 192.168.1.20\npublish: true\n---\nMail a@b.example.\n")
+        niwa.garden.revision += "x"
+        n = niwa.garden.get("Notes/Box")
+        self.assertTrue(n.published)
+        self.assertEqual(niwa.garden.scan_hits(n), [("warn", "email address", ["a@b.example"])])
+
     def test_a_publish_without_errors_needs_no_acknowledgement(self):
         with open(self.path, "w") as f:
             f.write("---\ntitle: Box notes\npublish: true\n---\nA plain box.\n")

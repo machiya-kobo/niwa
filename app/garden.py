@@ -201,17 +201,35 @@ class Garden(Vault):
     def scan_key(self, note):
         return hashlib.sha256(("%s\0%s" % (self.deny.pattern if self.deny else "", note.text)).encode("utf-8")).digest()
 
+    def scanned(self, note):
+        """What the scan reads of a note, as [(text, whether it only repeats the body)]: its body, then what the garden
+        publishes of its front matter, as YAML gives it: the title, each tag, and the summary or the description that
+        stands in for it (the first paragraph without its markup, so it can join what the body splits)."""
+        summary = _str(note.fm.get("summary"))
+        return [(FRONT_RE.sub("", note.text, count=1), False), (note.title, False)] + [(t, False) for t in note.tags] + [
+            (summary, False) if summary else (first_paragraph(note.text, limit=len(note.text)), True)]
+
+    def matches(self, note, checks):
+        """[(label, text, match)] of the checks [(label, pattern)] over what a note publishes; a description made from
+        the body adds only what the body doesn't show already."""
+        out, seen = [], set()
+        for text, repeats in self.scanned(note):
+            for label, rx in checks:
+                out += [(label, text, m) for m in rx.finditer(text) if not (repeats and (label, m.group(0)) in seen)]
+            seen = {(label, m.group(0)) for label, _, m in out}
+        return out
+
     def errors(self, note):
-        """The scan's error findings in a note's body, in full: [(label, hit)], sorted. Cached per text."""
+        """The scan's error findings in what a note publishes (scanned()), in full: [(label, hit)], sorted. Cached per
+        text."""
         body_key = self.scan_key(note)
         cached = self._errors.get(note.rel)
         if cached and cached[0] == body_key:
             return cached[1]
-        body = FRONT_RE.sub("", note.text, count=1)
         checks = [(label, rx) for severity, label, rx in CHECKS if severity == "error"]
         if self.deny:
             checks.append((DENY_LABEL, self.deny))
-        matches = [(label, body, m) for label, rx in checks for m in rx.finditer(body)]
+        matches = self.matches(note, checks)
         found = sorted({(label, m.group(0)) for label, _, m in matches})
         self._errors[note.rel] = (body_key, found, digest(matches))
         return found
@@ -306,16 +324,16 @@ class Garden(Vault):
     # -- pre-publish scan ----------------------------------------------
 
     def scan_hits(self, note):
-        """What the pattern scan found in a note's body, in full: [(severity, label, [text, ...])]. The owner's page
-        shows and highlights each one."""
+        """What the pattern scan found in what a note publishes (scanned()), in full: [(severity, label, [text, ...])].
+        The owner's page shows each one, and highlights those in the body."""
         key = self.scan_key(note)
         cached = self._hits.get(note.rel)
         if cached and cached[0] == key:
             return cached[1]
-        body = FRONT_RE.sub("", note.text, count=1)
-        out = []
-        for severity, label, rx in list(CHECKS) + ([("error", DENY_LABEL, self.deny)] if self.deny else []):
-            hits = sorted({m.group(0) for m in rx.finditer(body)})
+        checks = list(CHECKS) + ([("error", DENY_LABEL, self.deny)] if self.deny else [])
+        matches, out = self.matches(note, [(label, rx) for _, label, rx in checks]), []
+        for severity, label, _ in checks:
+            hits = sorted({m.group(0) for found, _, m in matches if found == label})
             if hits:
                 out.append((severity, label, hits))
         self._hits[note.rel] = (key, out)

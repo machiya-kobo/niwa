@@ -28,7 +28,7 @@ The part that goes in the garden.
 More private notes.
 ```
 
-- Only the `Garden` section is published (with any sub-sections under it), plus an `Updates` section if the note has one. That's on the web, Gemini, Gopher, the feed and search. The scan, the links and the word count see only that text too, so a secret outside the section doesn't hold the note back.
+- Only the `Garden` section is published (with any sub-sections under it), plus an `Updates` section if the note has one. That's on the web, Gemini, Gopher, the feed and search. The scan, the links and the word count see only that text too, so a secret outside the section doesn't hold the note back. The scan also reads what the garden shows of the front matter: the title, the summary and the tags.
 - The section runs to the next heading of the same level or above. A heading inside a code block doesn't count.
 - A note with no `Garden` heading publishes whole.
 - The note's page shows how much it publishes: "excerpt, 240 of 3,100 words".
