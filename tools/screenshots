@@ -24,6 +24,14 @@ its Live section with "Linked from the garden"), a draft's Publish confirmation 
 error, the Stream with the blog's posts (every week open) and a note page with "Cited in the Blog", at both sizes in
 light and dark (niwa-blog-*.png). Nothing is published.
 
+Then Promote to post (step 4): it adds two garden notes, one with a Garden section, an image and a [[wikilink]] to a live
+post, and one with a tailnet name (which the garden only warns about and the blog refuses), and takes the first note's
+page with its Promote to post button, its confirmation and the second note's refusal. Then it promotes two of the
+sample vault's notes the way the owner's two presses would, does what the blog's prepare step would to one of the
+drafts (removed, and a held post added in the same commit), waits for Niwa's next fetch (NIWA_POLL=10) and takes the
+two notes' pages, "Draft in the blog" and "Became a blog post" (niwa-blog-promote*.png, niwa-blog-promoted-*.png). The
+blog is a throwaway copy, so nothing reaches a real one.
+
 Needs Playwright for Python with its Chromium (`pip install playwright pillow && playwright install chromium`, in any
 virtual environment) and the packages Niwa itself needs (markdown, pyyaml); run it with that environment's python3.
 Standard library, Playwright and Pillow only.
@@ -32,6 +40,8 @@ import datetime
 import http.server
 import json
 import os
+import re
+import struct
 import shutil
 import signal
 import socket
@@ -40,7 +50,9 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
+import zlib
 
 from playwright.sync_api import sync_playwright
 
@@ -103,6 +115,36 @@ CARDS = {"posts": {
                                                    "answered": "2026-12-14T08:00:00Z"},
     "_posts/2026/2026-09-30-the-first-lantern.md": {"state": "pending", "asked": "2026-12-19T07:30:00Z", "answered": None},
 }}
+# --blog, step 4: Promote to post. A note made for it (a Garden section, an image, a wikilink to the live "Choosing washi"),
+# one the blog's scan stops (a tailnet name: the garden only warns), and two sample notes promoted before their shots.
+PROMOTE_NOTES = {
+    "personal/Notes/Lighting a lantern.md":
+        "---\ntitle: Lighting a lantern\ntags: [topic/lanterns, lanterns, washi]\npublish: true\n"
+        "summary: \"Which light goes inside, and how to hang it\"\n---\n# Lighting a lantern\n\nTo try first: the hook.\n\n"
+        "## Garden\n\nAn LED tea light is safer than a candle inside [[Washi paper]]. The paper is the one in "
+        "[[Choosing washi]].\n\n![[lantern-lit.png|A lit lantern on the bench]]\n\nHang it from the top cap, never the "
+        "ribs.\n\n## Updates\n\n- 2026-12-19: A warmer LED looks better through kozo.\n",
+    "personal/Notes/Kiln log.md":
+        "---\ntitle: Kiln log\ntags: [topic/craft]\npublish: true\nsummary: \"Firing the glaze tests\"\n---\n"
+        "The kiln's controller is at kiln.example-tail.ts.net, so I can watch a firing from the bench.\n",
+}
+PROMOTE_IMAGE = "personal/Notes/lantern-lit.png"
+PROMOTE = 'form[action="/blog/promote"] button'
+PROMOTE_SHOTS = [
+    ("blog-promote", "/n/Notes/Lighting%20a%20lantern#tend", DESKTOP, ("light", "dark")),
+    ("blog-promote-confirm", "/n/Notes/Lighting%20a%20lantern", DESKTOP, ("light", "dark"), PROMOTE, True),
+    ("blog-promote-refused", "/n/Notes/Kiln%20log", DESKTOP, ("light", "dark"), PROMOTE, True),
+    ("blog-promote-phone", "/n/Notes/Lighting%20a%20lantern#tend", PHONE, ("light", "dark")),
+    ("blog-promote-confirm-phone", "/n/Notes/Lighting%20a%20lantern", PHONE, ("light", "dark"), PROMOTE, True),
+    ("blog-promote-refused-phone", "/n/Notes/Kiln%20log", PHONE, ("light", "dark"), PROMOTE, True),
+]
+PROMOTED = ("Notes/Bamboo frames", "Notes/Chochin folding")       # the second then becomes a held post
+FOLLOW_SHOTS = [
+    ("blog-promoted-draft", "/n/Notes/Bamboo%20frames#tend", DESKTOP, ("light", "dark")),
+    ("blog-promoted-post", "/n/Notes/Chochin%20folding#tend", DESKTOP, ("light", "dark")),
+    ("blog-promoted-draft-phone", "/n/Notes/Bamboo%20frames#tend", PHONE, ("light", "dark")),
+    ("blog-promoted-post-phone", "/n/Notes/Chochin%20folding#tend", PHONE, ("light", "dark")),
+]
 # from the public garden, without the owner's Visitor View banner; a run of its own, so the desk shows the garden off
 PUBLIC_SHOTS = [
     ("garden", "/", DESKTOP, ("light", "dark")),
@@ -168,16 +210,67 @@ def blog_extras(blog):
         subprocess.run(["git", *args], cwd=blog, env=env, check=True, capture_output=True)
 
 
+def png(width, height):
+    """A small warm gradient as PNG bytes (standard library only): the step-4 note's lantern."""
+    rows = b"".join(b"\0" + bytes(c for x in range(width) for c in (
+        235, 150 + (x * 60) // width, 60 + (y * 80) // height)) for y in range(height))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
+
+
 def vault_extras(vault):
-    """The --blog addition to the demo vault: LINKING_NOTE, committed and pushed to its bare clone."""
-    rel, text = LINKING_NOTE
-    with open(os.path.join(vault, rel), "w", encoding="utf-8") as f:
-        f.write(text)
+    """The --blog additions to the demo vault: LINKING_NOTE and step 4's PROMOTE_NOTES and image, committed and pushed
+    to its bare clone."""
+    for rel, text in [LINKING_NOTE] + list(PROMOTE_NOTES.items()):
+        with open(os.path.join(vault, rel), "w", encoding="utf-8") as f:
+            f.write(text)
+    with open(os.path.join(vault, PROMOTE_IMAGE), "wb") as f:
+        f.write(png(240, 160))
     env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="Machiya Demo",
                GIT_AUTHOR_EMAIL="demo@example.invalid", GIT_COMMITTER_NAME="Machiya Demo",
                GIT_COMMITTER_EMAIL="demo@example.invalid")
     for args in (["add", "-A"], ["commit", "-q", "-m", "a note that links the blog"], ["push", "-q", vault + ".git", "main"]):
         subprocess.run(["git", *args], cwd=vault, env=env, check=True, capture_output=True)
+
+
+def promote(port, slug):
+    """Promote to post on a note, as the owner's two presses would: the confirmation, then the press with its digest."""
+    url = "http://127.0.0.1:%d/blog/promote" % port
+    headers = {"Origin": "http://127.0.0.1:%d" % port, "Content-Type": "application/x-www-form-urlencoded"}
+    post = lambda data: urllib.request.urlopen(urllib.request.Request(
+        url, urllib.parse.urlencode(data).encode(), headers), timeout=60).read().decode()
+    digest = re.search(r'name="digest" value="([0-9a-f]+)"', post({"slug": slug})).group(1)
+    if "Promoted to a Draft" not in post({"slug": slug, "confirm": "1", "digest": digest}):
+        sys.exit("screenshots: Promote to post on %s didn't write its draft" % slug)
+
+
+def prepare(blog, draft, title):
+    """What the blog's prepare step does to a ready draft, in one commit: the draft removed, a held post added."""
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="Machiya Demo",
+               GIT_AUTHOR_EMAIL="demo@example.invalid", GIT_COMMITTER_NAME="Machiya Demo",
+               GIT_COMMITTER_EMAIL="demo@example.invalid")
+    run = lambda *args: subprocess.run(["git", *args], cwd=blog, env=env, check=True, capture_output=True)
+    run("pull", "-q", "--no-rebase", blog + ".git", "main")
+    today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    post = "_posts/%s/%s-%s.md" % (today[:4], today, os.path.basename(draft)[:-3])
+    os.makedirs(os.path.join(blog, os.path.dirname(post)), exist_ok=True)
+    with open(os.path.join(blog, post), "w", encoding="utf-8") as f:
+        f.write("---\nlayout: post\ntitle: \"%s\"\ncategory: crafts\npublished: false\n---\n\nFrom the garden.\n" % title)
+    run("rm", "-q", draft)
+    run("add", "-A")
+    run("commit", "-q", "-m", "prepare: %s" % post)
+    run("push", "-q", blog + ".git", "main")
+
+
+def wait_for(port, path, text):
+    for _ in range(90):
+        if text in urllib.request.urlopen("http://127.0.0.1:%d%s" % (port, path), timeout=5).read().decode():
+            return
+        time.sleep(0.5)
+    sys.exit("screenshots: %s never showed %r" % (path, text))
 
 
 def serve_cards():
@@ -262,13 +355,20 @@ def main():
             env.update(NIWA_BLOG_REPO_URL="file://%s.git" % os.path.join(work, "blog"),
                        NIWA_BLOG_PREVIEW_URL="https://preview.example.com", NIWA_BLOG_PUBLISH_STATE_URL=serve_cards(),
                        NIWA_BLOG_WRITE_KEY_FILE=key, NIWA_BLOG_PUBLIC_URL=BLOG_PUBLIC,
-                       NIWA_GARDEN_URL="https://garden.example.com")
+                       NIWA_GARDEN_URL="https://garden.example.com", NIWA_POLL="10")
         with sync_playwright() as p:
             browser = p.chromium.launch()
             server = start(work, env, port)
             if BLOG:
                 wait_for_blog(port)
-                shoot(browser, "http://127.0.0.1:%d" % port, BLOG_SHOTS)
+                base = "http://127.0.0.1:%d" % port
+                shoot(browser, base, BLOG_SHOTS)
+                shoot(browser, base, PROMOTE_SHOTS)
+                for slug in PROMOTED:
+                    promote(port, slug)
+                prepare(os.path.join(work, "blog"), "_drafts/chochin-folding.md", "Chochin folding")
+                wait_for(port, "/n/Notes/Chochin%20folding", "Became a blog post")
+                shoot(browser, base, FOLLOW_SHOTS)
                 browser.close()
                 return
             shoot(browser, "http://127.0.0.1:%d" % port, SHOTS)
