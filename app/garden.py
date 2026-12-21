@@ -15,6 +15,7 @@ derived from Niwa's own clone of the vault and cached per git revision:
 """
 import datetime
 import hashlib
+import json
 import os
 import re
 import threading
@@ -136,7 +137,7 @@ class Garden(Vault):
         self.queue_folders = ()      # NIWA_QUEUE_FOLDERS, set by niwa.py: the only folders the Queue lists (and suggestions)
         self.full_words = {}         # rel -> words in the whole note, for a note that publishes an excerpt
         self.held = {}       # rel -> the error findings that hold a `publish: true` note back (see _apply_private)
-        self._errors = {}    # rel -> (hash of text and deny list, [(label, hit)]): the scan's errors, once per text
+        self._errors = {}    # rel -> (hash of text and deny list, [(label, hit)], digest): the scan's errors, once per text
         self._hits = {}      # rel -> (the same hash, scan_hits): the full scan, once per text (the Queue scans every note)
         self._index_lock = threading.RLock()     # one re-index at a time: requests that arrive during it wait for it
         self._applied = None     # the revision whose index and holds are both done
@@ -187,7 +188,7 @@ class Garden(Vault):
             n.published = n.fm.get("publish") is True and not self.is_private(n.rel)
             if n.published:
                 found = self.errors(n)
-                if found and digest(found) not in acks.get(n.rel, ()):
+                if found and self.hold_digest(n) not in acks.get(n.rel, ()):
                     n.published = False
                     held[n.rel] = found
         self.held = held
@@ -207,17 +208,17 @@ class Garden(Vault):
         if cached and cached[0] == body_key:
             return cached[1]
         body = FRONT_RE.sub("", note.text, count=1)
-        found = {(label, m.group(0)) for severity, label, rx in CHECKS if severity == "error" for m in rx.finditer(body)}
+        checks = [(label, rx) for severity, label, rx in CHECKS if severity == "error"]
         if self.deny:
-            found |= {(DENY_LABEL, m.group(0)) for m in self.deny.finditer(body)}
-        found = sorted(found)
-        self._errors[note.rel] = (body_key, found)
+            checks.append((DENY_LABEL, self.deny))
+        matches = [(label, body, m) for label, rx in checks for m in rx.finditer(body)]
+        found = sorted({(label, m.group(0)) for label, _, m in matches})
+        self._errors[note.rel] = (body_key, found, digest(matches))
         return found
 
     def hold_digest(self, note):
-        """The digest "Publish anyway" acknowledges: of the note's error findings now; "" when it has none."""
-        found = self.errors(note)
-        return digest(found) if found else ""
+        """The digest "Publish anyway" acknowledges: of the note's error findings now (digest()); "" when it has none."""
+        return self._errors[note.rel][2] if self.errors(note) else ""
 
     def index(self):
         """Index the vault for the current revision, once: the first caller after a pull does the work (the sync thread,
@@ -422,9 +423,23 @@ class Garden(Vault):
                 "type": note.ntype}
 
 
-def digest(found):
-    """A stable digest of a note's error findings ([(label, hit)]), for its acknowledgement."""
-    return hashlib.sha256("\n".join("%s\t%s" % f for f in sorted(found)).encode("utf-8")).hexdigest()
+def around(text, m):
+    """The whole lines a scan match sits on; for a private key, the whole block, to the line of its END (to the end of
+    the text when there is none). A pattern stops at a token's first characters or a key's first line, so the match
+    alone doesn't say which secret it was."""
+    start, end = text.rfind("\n", 0, m.start()) + 1, m.end()
+    if m.group(0).startswith("-----BEGIN"):
+        end = text.find("-----END", end)
+    stop = text.find("\n", end) if end >= 0 else -1
+    return text[start:stop] if stop >= 0 else text[start:]
+
+
+def digest(matches):
+    """A digest of a note's error findings ([(label, text, match)]), for its acknowledgement: how many there are, and
+    the whole lines each is on (around()), so another secret in the place of one the owner accepted is a new finding.
+    Moving the lines about isn't. "2": an acknowledgement from before 0.25.1 covered only what matched, and lapsed."""
+    lines = sorted([label, around(text, m)] for label, text, m in matches)
+    return hashlib.sha256(json.dumps(["2", len(lines), lines]).encode("utf-8")).hexdigest()
 
 
 def today_iso():

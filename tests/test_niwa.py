@@ -3622,6 +3622,35 @@ class HoldTest(unittest.TestCase):
         niwa.garden.revision += "x"
         self.assertFalse(niwa.garden.get("Notes/Box").published)
 
+    def test_an_acknowledgement_covers_the_secret_it_was_given_for(self):
+        """0.25.1: the patterns stop at a token's first characters and a private key's first line, so the digest is of
+        the whole lines (the whole key) and of how many there are."""
+        front = "---\ntitle: Box notes\npublish: true\n---\n"
+        key = "-----BEGIN OPENSSH PRIVATE KEY-----\n%s\n-----END OPENSSH PRIVATE KEY-----\n"
+
+        def text(body):
+            with open(self.path, "w") as f:
+                f.write(front + body)
+            niwa.garden.revision += "x"
+            return niwa.garden.get("Notes/Box")
+        shown = "Run it with tskey-auth-EXAMPLE.\n\n"
+        n = text(shown + key % "example" + "\nThe end.\n")
+        self.assertFalse(n.published)
+        self.assertEqual(self.publish(confirm="1", ack=niwa.garden.hold_digest(n))[0], 302)
+        self.assertTrue(niwa.garden.get("Notes/Box").published)
+        self.assertTrue(text(key % "example" + "\nA new ending, and the lines moved.\n\n" + shown).published)
+        for body in ("Run it with tskey-auth-k1REAL.\n\n" + key % "example",              # another token, the same match
+                     shown + key % "cmVhbCBrZXk=",                                         # another key, the same first line
+                     shown + shown + key % "example",                                      # one more of the same
+                     shown + "-----BEGIN OPENSSH PRIVATE KEY-----\nexample\n\nThe end.\n"):   # no END: all that follows
+            n = text(body)
+            self.assertFalse(n.published, body)
+            self.assertIn(n.rel, niwa.garden.held)
+        old = niwa.garden_mod.hashlib.sha256("\n".join("%s\t%s" % f for f in niwa.garden.errors(n)).encode()).hexdigest()
+        niwa.state.ack(n.rel, old, "owner")                                      # as 0.25.0 recorded it: lapsed
+        niwa.garden.refresh_holds()
+        self.assertFalse(niwa.garden.get("Notes/Box").published)
+
     def test_a_publish_without_errors_needs_no_acknowledgement(self):
         with open(self.path, "w") as f:
             f.write("---\ntitle: Box notes\npublish: true\n---\nA plain box.\n")

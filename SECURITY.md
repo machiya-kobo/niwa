@@ -46,7 +46,7 @@ affects. You'll get an answer within a week, and a fix or a plan before anything
   `NIWA_ARCHIVE=none`).
 - **The pre-publish check:** a credential, key or private address pattern it should catch and doesn't, or a
   `NIWA_SCAN_DENY` word it misses. A note whose scan finds an error is held back from every channel until the owner
-  acknowledges exactly those findings on its page; a hold that lets a note through after its findings changed, or an
+  acknowledges exactly those findings on its page, by the whole lines they are on (a whole private key); a hold that lets a note through after its findings changed, or an
   acknowledgement made by anyone but the owner, is in scope. The scan is pattern matching, not a guarantee: names and
   details it has no pattern for are the owner's to review.
 
