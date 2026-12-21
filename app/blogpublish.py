@@ -32,8 +32,9 @@ import threading
 import blog as blog_mod
 
 # The only git verbs the write path runs. The first five build one commit from main's tree in a temporary index and
-# object directory; push sends it to refs/heads/main.
-WRITE_GIT = ("read-tree", "hash-object", "update-index", "write-tree", "commit-tree", "push")
+# object directory; diff-tree only reads, comparing a Promote's new tree with main's before it is committed (add-only);
+# push sends the commit to refs/heads/main.
+WRITE_GIT = ("read-tree", "hash-object", "update-index", "write-tree", "diff-tree", "commit-tree", "push")
 RETRIES = 3             # after a push that lost a race: re-fetch, re-read, and try again at most this many times
 SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
 FRONT = re.compile(rb"\A(?:\xef\xbb\xbf)?---\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)    # blog.FRONT, on bytes
@@ -158,17 +159,30 @@ class Publisher:
 
     def commit(self, work, head, files, message, add=False):
         """One commit on `head` with each (path, mode, data) of `files` written, built in work's index and objects.
-        add=False replaces files main has (Publish); add=True only adds new ones (Promote), and git refuses a path
-        that is there already, or that a file stands in the way of (no --replace)."""
+        add=False replaces files main has (Publish). add=True is Promote's: update-index --add would also replace a
+        path main already has, so after write-tree the new tree is compared with main's, and anything but exactly
+        these paths added (a path that was there, or anything changed or removed) refuses before a commit exists.
+        That is the second check: check_new() already refused paths main has."""
         self.git(work, "read-tree", head)
         for path, mode, data in files:
             blob = self.git(work, "hash-object", "-w", "--no-filters", "--stdin", input=data).stdout.decode().strip()
             self.git(work, "update-index", *(("--add",) if add else ()), "--cacheinfo", "%s,%s,%s" % (mode, blob, path))
         tree = self.git(work, "write-tree").stdout.decode().strip()
+        if add:
+            self.only_added(work, head, tree, [path for path, _, _ in files])
         sha = self.git(work, "commit-tree", "--no-gpg-sign", "-p", head, "-m", message, tree).stdout.decode().strip()
         if not SHA.match(sha):
             raise blog_mod.BlogError("git commit-tree gave no commit")
         return sha
+
+    def only_added(self, work, head, tree, paths):
+        """Refuses (Refused, nothing committed) unless `tree` is `head`'s tree with exactly `paths` added."""
+        out = self.git(work, "diff-tree", "-r", "-z", "--no-renames", "--name-status", head, tree).stdout
+        words = out.decode("utf-8", "surrogateescape").split("\0")
+        changes = sorted(zip(words[0::2], words[1::2])) if words and words[-1] == "" else None
+        if changes != sorted(("A", path) for path in paths):
+            print("niwa: blog: refused a commit that wasn't only the new files", flush=True)
+            raise Refused(409, "Niwa's commit would have changed a file the blog already has")
 
     def push(self, work, sha):
         """"ok", or "raced" when main moved on the blog first (a non-fast-forward); anything else raises."""

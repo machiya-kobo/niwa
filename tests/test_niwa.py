@@ -4509,8 +4509,8 @@ class BlogPublishTest(unittest.TestCase):
                      ("push", "--porcelain", "--mirror", url), ("push", "--porcelain", "--tags", url), ()):
             with self.assertRaises(self.bm.BlogError, msg=args):
                 pub.git(w, *args)
-        self.assertEqual(set(self.bp.WRITE_GIT), {"read-tree", "hash-object", "update-index", "write-tree", "commit-tree",
-                                                  "push"})
+        self.assertEqual(set(self.bp.WRITE_GIT), {"read-tree", "hash-object", "update-index", "write-tree", "diff-tree",
+                                                  "commit-tree", "push"})
         with open(self.bp.__file__, encoding="utf-8") as f:
             src = f.read().split('"""', 2)[2]                                     # the code, after its docstring
         self.assertEqual(src.count("subprocess.run("), 1)                      # every call goes through Publisher.git
@@ -5500,6 +5500,40 @@ class BlogPromoteTest(unittest.TestCase):
                 status, body, _ = self.confirm()
                 self.assertEqual(status, 409, files)
                 self.assertEqual(remote_refs(url), before)
+
+    def test_the_tree_is_checked_after_write_tree_when_the_path_check_misses(self):
+        """update-index --add replaces a path the index has, so the first check (taken) isn't the only one: with it
+        forced to miss, the new tree is compared with main's and anything but the new files refuses, nothing pushed."""
+        for files in ({"_drafts/washi-paper.md": b"---\ntitle: Mine\n---\nThe author's own words.\n"},
+                      {"_attachments/lantern.png": open(os.path.join(niwa.garden.root, "Notes/lantern.png"), "rb").read()}):
+            where = tempfile.mkdtemp(dir=TMP)
+            work, url = small_blog(where, files)          # the second: the very same bytes, so no change shows either
+            b = self.bm.BlogRepo(url, os.path.join(where, "clone.git"))
+            self.assertTrue(b.sync(), b.error)
+            pub = self.bp.Publisher(b, os.path.join(where, "key"))
+            with mock.patch.object(niwa, "blog", b), mock.patch.object(niwa, "blog_publisher", pub), \
+                    mock.patch.object(b, "taken", return_value=[]):
+                before = remote_refs(url)
+                digest = self.bpr.build(self.note(), niwa.garden, b.posts()).digest
+                status, body, log = self.press(confirm="1", digest=digest)
+                self.assertEqual(status, 409, files)
+                self.assertIn("commit would have changed a file the blog already has. Nothing was written.", body)
+                self.assertIn("refused a commit that wasn't only the new files", log)
+                self.assertEqual(remote_refs(url), before)
+                self.assertIsNone(niwa.state.promoted("Notes/Washi paper"))
+                self.assertEqual([x for x in os.listdir(where) if x.startswith("niwa-publish-")], [])
+        where = tempfile.mkdtemp(dir=TMP)
+        work, url = small_blog(where, {"_drafts/D.md": b"---\ntitle: D\n---\nx\n"})
+        b = self.bm.BlogRepo(url, os.path.join(where, "clone.git"))
+        self.assertTrue(b.sync(), b.error)
+        pub = self.bp.Publisher(b, os.path.join(where, "key"))
+        head = b.heads["main"]
+        w = pub.workdir()
+        with self.assertRaises(self.bp.Refused):                  # Publish's replace, run as an add: refused too
+            pub.commit(w, head, [("_drafts/D.md", "100644", b"---\ntitle: D\npublished: true\n---\nx\n")], "m", add=True)
+        sha = pub.commit(w, head, [("_drafts/New.md", "100644", b"new\n")], "m", add=True)   # a new path passes
+        self.assertTrue(self.bp.SHA.match(sha))
+        shutil.rmtree(w)
 
     def test_what_changed_since_the_confirmation_refuses(self):
         before = remote_refs(self.url)
