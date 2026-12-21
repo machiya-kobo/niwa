@@ -406,10 +406,11 @@ class BlogRepo:
         if not out:
             return None
         gone = out[-1]                             # the first removal after Niwa added it
-        changes = self.git("log", "-1", "--format=", "--name-status", "--no-renames", gone, check=False).decode()
-        added = [line.split("\t", 1)[1] for line in changes.splitlines()
-                 if line.startswith("A\t") and line.split("\t", 1)[1].startswith(POSTS)
-                 and POST_NAME.match(line.rsplit("/", 1)[-1])]
+        # -z: a path as it is. Without it git quotes and escapes one that isn't ASCII, and no post is found.
+        changes = self.git("log", "-1", "--format=", "--name-status", "--no-renames", "-z", gone,
+                           check=False).decode("utf-8", "replace").strip("\n").split("\0")
+        added = [path for status, path in zip(changes[::2], changes[1::2])
+                 if status == "A" and path.startswith(POSTS) and POST_NAME.match(path.rsplit("/", 1)[-1])]
         if not added:
             return None
         before = self.git("cat-file", "blob", "%s^:%s" % (gone, draft), check=False).decode("utf-8", "replace")

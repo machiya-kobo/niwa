@@ -6053,6 +6053,16 @@ class BlogPromoteTest(unittest.TestCase):
         self.author({}, "renamed", remove=("_posts/2026/2026-12-21-washi-paper.md",))
         self.assertIn('Became a blog post: <b>Washi paper</b>', self.page())    # gone since: its title, no link
 
+    def test_a_draft_whose_name_isnt_ascii_is_followed_too(self):
+        """0.25.1: git's paths are read with -z, so a Japanese title's file is found as it is."""
+        self.made.append(write_note("Notes/Machiya.md", "---\ntitle: \u753a\u5bb6 lantern\npublish: true\n---\nx\n"))
+        self.assertEqual(self.confirm("Notes/Machiya")[0], 200)
+        self.assertIn("Draft in the blog", self.page("Notes/Machiya"))
+        self.author({"_posts/2026/2026-12-21-\u753a\u5bb6-lantern.md":
+                     "---\ntitle: \u753a\u5bb6 lantern\npublished: false\n---\n\nx\n".encode()},
+                    "prepare", remove=("_drafts/\u753a\u5bb6-lantern.md",))
+        self.assertIn("Became a blog post", self.page("Notes/Machiya"))
+
     def test_a_draft_removed_without_a_post_shows_nothing_and_the_button_again(self):
         self.assertEqual(self.confirm()[0], 200)
         self.author({"_posts/2026/2026-12-21-unrelated.md": b"---\ntitle: Unrelated\n---\n"}, "discard",
