@@ -27,7 +27,8 @@ affects. You'll get an answer within a week, and a fix or a plan before anything
   without `NIWA_BIND_BEHIND_PROXY`.
 - **Reading what isn't published:** an unpublished note, its title or its text, or an image only unpublished notes
   show, reaching the website, the public garden, Gemini or Gopher; a note under a `NIWA_PRIVATE_FOLDERS` folder being
-  published; or a note with an unacknowledged scan error (see below) being served anywhere.
+  published; text outside a note's Garden section being published ([docs/writing.md](docs/writing.md#publish-part-of-a-note));
+  or a note with an unacknowledged scan error (see below) being served anywhere.
 - **The public garden** (`NIWA_PUBLIC_PORT`): it is meant to face the internet, so anything on it beyond the published
   notes, their tags, the images they show, the public stream and the feed is in scope: a route outside its allow-list
   answering, a method other than GET or HEAD doing anything, a cookie read or set, an identity header

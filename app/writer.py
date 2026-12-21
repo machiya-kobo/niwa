@@ -74,6 +74,8 @@ class Writer:
             self.checked(rel)
             if value and self.garden.is_private(rel):       # no "publish anyway": a private folder is never published
                 raise WriteError(422, "notes in a private folder are never published")
+            if value and rel in self.garden.unclear:        # nor here: whole, it could show what the section leaves out
+                raise WriteError(422, "%s. Fix it in the note first" % self.garden.unclear[rel])
             if value and ack:
                 self.state.ack(rel, ack, actor)
                 self.garden.refresh_holds()

@@ -2760,6 +2760,73 @@ class GardenPostsTest(unittest.TestCase):
         self.assertEqual(g.excerpt("text\n## GARDEN ##\nB\n"), "B\n")
         self.assertEqual(g.excerpt("---\ntitle: T\n---\nIntro\n## Garden\nB\n"), "---\ntitle: T\n---\nB\n")
 
+    def test_a_code_block_ends_where_commonmark_ends_it(self):
+        """0.25.1: a fence closes only with its own character, at least as many of them, and nothing after."""
+        import garden as g
+        for block in ("````\n```\nx\n````", "```\n~~~\n```", "~~~\n```\n~~~", "```sh\n``` x\n## Garden\n```",
+                      "Not a fence: ```x```\n```\n# Garden\n```", "```inline``` text", "- item\n\n  ```\n  code\n  ```",
+                      "- ```sh\n  code\n  ```", "1. one\n   - two\n\n     ```\n     # code\n     ```\n", "> ```\n> quoted",
+                      "text\n\n    ```\n    an indented block\n", "```\ncode\n   ```````"):
+            for note in ("Private one.\n\n%s\n\n## Garden\n\nPublic.\n\n## Notes\n\nPrivate two.\n" % block,
+                         "Private one.\n\n## Garden\n\nPublic.\n\n%s\n\n## Notes\n\nPrivate two.\n" % block):
+                part, why = g.sections.cut(note)
+                self.assertEqual(why, "", block)
+                self.assertIn("Public.", part, block)
+                self.assertNotIn("Private", part, block)
+
+    def test_a_section_ends_at_an_underlined_or_indented_heading_too(self):
+        import garden as g
+        self.assertEqual(g.excerpt("## Garden\nB\n\nPrivate\n-------\nC\n"), "B\n")
+        self.assertEqual(g.excerpt("## Garden\nB\n\nPrivate\n===\nC\n"), "B\n")
+        self.assertEqual(g.excerpt("## Garden\nB\n\n ## Private\nC\n"), "B\n")
+        self.assertEqual(g.excerpt("# Garden\nB\n\nMore\n----\nC\n"), "B\n\nMore\n----\nC\n")       # a level below: inside
+        for rule in ("B\n\n---\n\nC", "- B\n---\nC", "| B |\n|---|\n| C |", "> B\n---\nC", "<!-- B -->\n---\nC", "***\nC"):
+            self.assertEqual(g.excerpt("## Garden\n%s\n" % rule), rule + "\n")                          # a line, not a heading
+
+    def test_a_note_whose_garden_section_isnt_certain_is_held(self):
+        """0.25.1: a heading that only looks like Garden, or a code block that never closes, holds the note, with the
+        reason and no way to publish it anyway."""
+        import garden as g
+        front = "---\ntitle: Unsure\npublish: true\n---\n"
+        for body, line, why in (
+                ("Private.\n\nGarden\n------\n\nPublic.\n", 7, "looks like a Garden heading"),
+                ("Private.\n\nGarden\n===\n\nPublic.\n", 7, "looks like a Garden heading"),
+                ("Private.\n\n ## Garden\n\nPublic.\n", 7, "looks like a Garden heading"),
+                ("Private.\n    ## Garden\n\nPublic.\n", 6, "looks like a Garden heading"),
+                ("- Private.\n\n  ## Garden\n\n  Public.\n", 7, "looks like a Garden heading"),
+                ("Private.\n\n> ## Garden\n> Public.\n", 7, "looks like a Garden heading"),
+                ("Private.\n\n## **Garden**\n\nPublic.\n", 7, "looks like a Garden heading"),
+                ("Private.\n\n##Garden\n\nPublic.\n", 7, "looks like a Garden heading"),
+                ("Private.\n\n<h2>Garden</h2>\n\nPublic.\n", 7, "looks like a Garden heading"),
+                ("# Garden\n\nPrivate.\n\n ## Garden\n\nPublic.\n", 9, "looks like a Garden heading"),
+                ("Private.\n\n```\ncode\n\n## Garden\n\nPublic.\n", 7, "never closes"),
+                ("Private.\n\n````\ncode\n```\n\n## Garden\n\nPublic.\n", 7, "never closes"),
+                ("## Garden\n\nPublic.\n\n```\ncode\n\n## Notes\n\nPrivate.\n", 9, "never closes"),
+                ("- a\n\n  ```\n  x\n\n## Garden\n\nPublic.\n\n```\ny\n```\n", 7, "never closes"),
+                ("<!--\n## Garden\nPrivate.\n-->\nPrivate.\n", 6, "inside an HTML comment")):
+            n = self.note("Notes/Unsure.md", front + body)
+            self.assertFalse(n.published, body)
+            reason = niwa.garden.unclear[n.rel]
+            self.assertIn(why, reason, body)
+            self.assertIn("line %d" % line, reason, body)
+            self.assertIn(("error", "Garden section: " + reason), niwa.garden.check(n))
+        page = req("/n/Notes/Unsure")[1]
+        self.assertIn("where its Garden section is isn&rsquo;t certain", page)
+        self.assertIn("is inside an HTML comment", page)
+        status, body = req("/publish", {"rel": n.rel, "on": "1", "confirm": "1", "ack": niwa.garden.hold_digest(n)})
+        self.assertEqual(status, 422)
+        self.assertIn("Fix it in the note first", body)
+        self.assertFalse(niwa.garden.get("Notes/Unsure").published)
+        for channel in (SweepFixesTest.gemini("/n/Notes/Unsure"), SweepFixesTest.gopher("/n/Notes/Unsure"),
+                        niwa.feed.rss("https://g.example", "Niwa", "", niwa.feed.notes(niwa.garden))):
+            self.assertNotIn("Private.", channel)
+        # what isn't in doubt stays as it was
+        for body in ("No heading.\n\n```\nnever closed\n", "#garden\n\nA tag, not a heading.\n", "The garden\n===\n\nx\n",
+                     "# The Garden \U0001f331\n\n## Garden notes\n\nx\n", "# Garden \U0001f331\n\nIts title.\n",
+                     "```\n## Garden\n```\n", "Text.\n\n    ## Garden\n"):
+            self.assertEqual(g.sections.cut(front + body), (None, ""), body)
+        self.assertEqual(g.sections.cut(front + "# Garden\n\nWelcome.\n"), (front + "Welcome.\n", ""))      # its own title
+
     def test_a_long_note_gets_a_warning_and_an_excerpt_clears_it(self):
         body = "word " * 1600
         n = self.note("Notes/Long.md", "---\ntitle: Long note\n---\n" + body + "\n")

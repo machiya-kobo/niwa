@@ -177,7 +177,8 @@ def note(ctx, base, g, n, cards, checks=None, cited=(), promote=None):
     if checks and not public:
         hits = g.scan_hits(n)
     banner = "" if n.published else (
-        '<p class="preview"><b>Held back</b>: the scan found errors, so it is not in the garden. Only you can see this page.</p>'
+        '<p class="preview"><b>Held back</b>: %s, so it is not in the garden. Only you can see this page.</p>'
+        % ("where its Garden section is isn&rsquo;t certain" if n.rel in g.unclear else "the scan found errors")
         if held else '<p class="preview"><b>Preview</b>: not published. Only you can see this page.</p>')
     sug = g.suggestions().get(n.rel) if not n.published and not public else None
     if sug:

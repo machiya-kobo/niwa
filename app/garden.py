@@ -20,6 +20,7 @@ import os
 import re
 import threading
 
+import sections
 from vaultkit import _str
 # The shared vault core (vendored from machiya-kobo/machiya vaultkit/; don't edit app/vaultkit/ here). Re-exported for
 # gmodern and smallweb, which import these names from garden.
@@ -47,6 +48,7 @@ CHECKS = [
     ("warn", "email address", re.compile(r"\b[\w.+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b", re.I)),
 ]
 DENY_LABEL = "denied word (NIWA_SCAN_DENY)"
+SECTION_LABEL = "Garden section"     # not a scan rule: where the section is isn't certain, and no "publish anyway"
 # Each check's rule name and message for findings that must never repeat the matched value (`niwa check`, the Blog tab):
 # label -> (rule, message). The rule names are a contract: the blog's tools read them.
 RULES = {
@@ -79,37 +81,15 @@ except ValueError:
 
 # A note can publish just a part of itself: the section under a heading called Garden (and its sub-sections), plus a
 # section called Updates when there is one. The rest never reaches the garden, its scan, links, search or feeds. A note
-# with no Garden heading publishes whole.
-HEADING = re.compile(r"^(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$")
+# with no Garden heading publishes whole; one that looks as if it has one, but not for certain, is held (sections.py).
 UPDATES_HEAD = re.compile(r"^(#{1,6})\s+updates\s*$", re.I | re.M)
 UPDATE_LINE = re.compile(r"^\s*[-*]\s+(\d{4}-\d{2}-\d{2})\s*(?:[:\u2014\u2013-]\s*)?(.+?)\s*$", re.M)
 
 
 def excerpt(text):
-    """The part of a note the garden publishes: its frontmatter, the section under a Garden heading (to the next
-    heading of the same level or above) and an Updates section; None when the note has no Garden heading, so it
-    publishes whole. Headings inside a code fence don't count."""
-    m = FRONT_RE.match(text)
-    head = m.group(0) if m else ""
-    lines = text[len(head):].split("\n")
-    marks, fence = [], False                      # (line, level, name) of every heading outside a code fence
-    for i, line in enumerate(lines):
-        if line.lstrip().startswith(("```", "~~~")):
-            fence = not fence
-        elif not fence:
-            h = HEADING.match(line)
-            if h:
-                marks.append((i, len(h.group(1)), h.group(2).strip().lower()))
-    if not any(name == "garden" for _, _, name in marks):
-        return None
-    parts, covered = [], 0
-    for k, (i, level, name) in enumerate(marks):
-        if name not in ("garden", "updates") or i < covered:
-            continue                              # not ours, or already inside a section we took
-        end = next((j for j, lv, _ in marks[k + 1:] if lv <= level), len(lines))
-        parts.append("\n".join(lines[i + 1 if name == "garden" else i:end]).strip())
-        covered = end
-    return head + "\n\n".join(p for p in parts if p) + "\n"
+    """The part of a note the garden publishes (sections.cut); None when it has no Garden heading, so it publishes
+    whole, or when where its section is isn't certain, so it is held."""
+    return sections.cut(text)[0]
 
 
 def count_words(text):
@@ -136,6 +116,7 @@ class Garden(Vault):
         self.deny = None     # deny_re(NIWA_SCAN_DENY), set by niwa.py
         self.queue_folders = ()      # NIWA_QUEUE_FOLDERS, set by niwa.py: the only folders the Queue lists (and suggestions)
         self.full_words = {}         # rel -> words in the whole note, for a note that publishes an excerpt
+        self.unclear = {}            # rel -> why where a note's Garden section is isn't certain (sections.cut): held
         self.held = {}       # rel -> the error findings that hold a `publish: true` note back (see _apply_private)
         self._errors = {}    # rel -> (hash of text and deny list, [(label, hit)], digest): the scan's errors, once per text
         self._hits = {}      # rel -> (the same hash, scan_hits): the full scan, once per text (the Queue scans every note)
@@ -181,12 +162,16 @@ class Garden(Vault):
         A `publish: true` note whose scan finds errors (addresses, keys, tokens, NIWA_SCAN_DENY words) is held back
         too, everywhere, until the owner acknowledges exactly those findings on its page ("Publish anyway"; the
         digest is kept in Niwa's own SQLite, never in the vault). A new finding, or a `publish: true` written outside
-        Niwa, holds it again."""
+        Niwa, holds it again. So is a note whose Garden section can't be told for certain (unclear), until the note
+        itself is fixed: published whole, it could show what the author keeps outside the section."""
         acks = self.store.acks() if self.store is not None and hasattr(self.store, "acks") else {}
         held = {}
         for n in getattr(self, "notes", {}).values():
             n.published = n.fm.get("publish") is True and not self.is_private(n.rel)
-            if n.published:
+            if n.published and n.rel in self.unclear:
+                n.published = False
+                held[n.rel] = [(SECTION_LABEL, self.unclear[n.rel])] + self.errors(n)
+            elif n.published:
                 found = self.errors(n)
                 if found and self.hold_digest(n) not in acks.get(n.rel, ()):
                     n.published = False
@@ -252,11 +237,13 @@ class Garden(Vault):
                 self._applied = key
 
     def source(self):
-        """The vault's notes, a note with garden markers cut down to its excerpt: everything downstream (the render,
+        """The vault's notes, a note with a Garden section cut down to its excerpt: everything downstream (the render,
         the scan, links, search, the feeds, the word count) then sees only what the garden publishes."""
-        self.full_words = {}
+        self.full_words, self.unclear = {}, {}
         for rel, fm, text in super().source():
-            part = excerpt(text)
+            part, why = sections.cut(text)
+            if why:
+                self.unclear[rel] = why
             if part is not None:
                 self.full_words[rel] = count_words(text)
                 text = part
@@ -367,6 +354,8 @@ class Garden(Vault):
                 found.append(("warn", "%d dead link(s)%s: %s" % (
                     len(dead), "" if all(r.get("archive_url") for r in dead) else " without an archived copy",
                     ", ".join(r["url"][:60] for r in dead[:3]))))
+        if note.rel in self.unclear:
+            found.insert(0, ("error", "%s: %s" % (SECTION_LABEL, self.unclear[note.rel])))
         if self.is_private(note.rel):
             found.insert(0, ("error", "%s/ notes are private and shouldn't be published" % note.rel.split("/")[0]))
         return found
