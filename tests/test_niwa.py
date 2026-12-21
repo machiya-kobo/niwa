@@ -5754,6 +5754,25 @@ class BlogCrossLinksTest(unittest.TestCase):
         self.assertEqual((git(niwa.garden.repo, "status", "--porcelain"), git(self.blog.path, "for-each-ref")), before)
 
 
+class HiddenLinksTest(unittest.TestCase):
+    def test_a_link_in_a_comment_isnt_a_link(self):
+        """0.26.0: Linked From and Nearby follow what the page shows."""
+        made = [write_note("Notes/Kiln a.md", "---\ntitle: Kiln a\npublish: true\nup: \"[[Kiln d]]\"\n---\n"
+                                              "<!-- [[Kiln b]] and [[Kiln c]] --> See [[Kiln c]].\n")]
+        made += [write_note("Notes/Kiln %s.md" % x, "---\ntitle: Kiln %s\npublish: true\n---\nx\n" % x) for x in "bcd"]
+        try:
+            g = niwa.garden
+            a, b, c, d = (g.get("Notes/Kiln " + x) for x in "abcd")
+            self.assertEqual(a.links, {c.rel, d.rel})
+            self.assertEqual([[n.title for n in g.linked_from(x)] for x in (b, c, d)], [[], ["Kiln a"], ["Kiln a"]])
+            self.assertEqual(g.nearby(b), [])
+            self.assertNotIn("Linked From", req("/n/Notes/Kiln%20b")[1])
+        finally:
+            for path in made:
+                os.remove(path)
+            niwa.garden.revision += "x"
+
+
 class ImagesTest(unittest.TestCase):
     """0.26.0: images.clean keeps the parts a picture is drawn from, byte for byte, and drops the rest."""
     TIFF = b"II*\0" + struct.pack("<IHHHIHHHHIII", 8, 2, 0x0112, 3, 1, 6, 0, 0x8825, 4, 1, 99, 0) + b"GPS HERE"

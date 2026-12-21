@@ -183,7 +183,19 @@ class Garden(Vault):
                 body, seen = FRONT_RE.sub("", n.text, count=1), self.visible(n).plain
                 if seen != body:                  # else Note.description makes the same one from the text
                     n._description = first_paragraph("\n" + seen)
+            if n.published:
+                self._shown_links(n)
         self.held = held
+
+    def _shown_links(self, note):
+        """Leaves a note only the wikilinks its page shows: vaultkit's index counts one in a comment too, and Linked From
+        and Nearby would then show readers a link they can't find."""
+        if "[[" not in note.text or not self.visible(note).hidden:
+            return
+        shown = {self.resolve(m.group(1)) for m in LINK_RE.finditer(self.linked_text(note))}
+        for rel in note.links - shown:
+            self.backlinks.get(rel, set()).discard(note.rel)
+        note.links = note.links & shown
 
     def visible(self, note):
         """What the note's page shows of its body (visible.read), for every channel made from the Markdown: Gemini,
