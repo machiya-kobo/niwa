@@ -1091,9 +1091,15 @@ def make_handler(listener):
             raw = self.rfile.read(length) if length else b""
             if "json" in (self.headers.get("Content-Type") or ""):
                 try:
-                    return json.loads(raw or b"{}")
-                except ValueError:
+                    data = json.loads(raw or b"{}")
+                except (ValueError, RecursionError):
                     raise WriteError(400, "invalid JSON")
+                if not isinstance(data, dict):
+                    raise WriteError(400, "expected a JSON object")
+                if any(isinstance(v, (dict, list)) for v in data.values()):
+                    raise WriteError(400, "expected plain values, not lists or objects")
+                return data if self.path.startswith("/api/") else {     # a form's values are text
+                    k: "" if v is None else str(v) for k, v in data.items()}
             form = parse_qs(raw.decode("utf-8", "replace"), keep_blank_values=True)
             return {k: v[-1] for k, v in form.items()}
 

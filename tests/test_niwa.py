@@ -1953,6 +1953,17 @@ def as_(path, headers, data=None, json_body=None):
         return e.code, e.headers, e.read().decode("utf-8", "replace")
 
 
+def as_raw(path, body):
+    """The owner's post of these bytes as JSON: (status, headers, body)."""
+    r = urllib.request.Request(BASE + path, data=body, headers={
+        "Tailscale-User-Login": "owner@test", "Origin": BASE, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(r) as resp:
+            return resp.status, dict(resp.headers), resp.read().decode()
+    except urllib.error.HTTPError as err:
+        return err.code, dict(err.headers), err.read().decode()
+
+
 def last_event():
     d = os.path.join(niwa.REPO, ".garden", "events")
     with open(os.path.join(d, sorted(os.listdir(d))[-1])) as f:
@@ -2801,6 +2812,40 @@ class WriteTest(unittest.TestCase):
         self.upstream(rel, None)
         self.sync()
         self.assertEqual(niwa.state.unpublishing(), {})
+
+    def test_a_json_body_that_isnt_an_object_of_plain_values_gets_an_answer(self):
+        """0.26.0: a list, or a list inside, used to drop the connection."""
+        for body in ([], ["rel"], "x", 5, None, {"rel": ["Notes/Paper lanterns.md"]}, {"path": {"a": 1}}):
+            for path in ("/publish", "/meta", "/dismiss", "/api/suggest"):
+                status, text = req(path, json_body=body) if body is not None else self.raw_json(path, b"null")
+                self.assertEqual(status, 400, (path, body))
+                self.assertIn("expected", text)
+        self.assertEqual(self.raw_json("/api/suggest", b"[" * 200000)[0], 400)
+        self.assertEqual(req("/publish", json_body={"rel": 5, "on": 1})[0], 404)          # a number is its text
+
+    def raw_json(self, path, body):
+        status, _, text = as_raw(path, body)
+        return status, text
+
+    def test_a_bad_line_in_an_events_file_is_skipped(self):
+        good = {"ts": "2026-09-21T10:00:00Z", "card": "x", "type": "suggest", "actor": "a", "agent": "agent-z", "path": "x.md"}
+        lines = [b"[1]", b"5", b"null", b"[" * 100000, b"\xff\xfe"] + [json.dumps(dict(good, **bad)).encode() for bad in (
+            {"ts": 5}, {"ts": "yesterday"}, {"path": ["x"]}, {"type": ["suggest"]}, {"agent": {}},
+            {"type": "garden", "changes": [1]}, {"type": "garden", "changes": {"growth": "x"}},
+            {"type": "garden", "changes": {"growth": [None, {}]}})]
+        path = os.path.join(niwa.REPO, ".garden", "events", "2026-08.jsonl")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        before = len(niwa.state.load_events())
+        with open(path, "wb") as f:
+            f.write(b"\n".join(lines + [json.dumps(good).encode(), b""]))
+        try:
+            events = niwa.state.load_events()
+            self.assertEqual([e for e in events if e["agent"] == "agent-z"], [good])
+            self.assertEqual(len(events), before + 1)
+            for page in ("/", "/stream", "/queue", "/api/suggestions"):
+                self.assertEqual(req(page)[0], 200, page)
+        finally:
+            os.remove(path)
 
     def test_agents_suggest_but_never_publish(self):
         status, body = req("/api/suggest", json_body={"path": "Projects/Lantern.md", "reason": "ready"}, origin=False,

@@ -15,6 +15,7 @@ import sqlite3
 import threading
 
 GARDEN_TYPES = ("publish", "unpublish", "garden", "suggest", "unsuggest")
+EVENT_TEXT = ("card", "path", "actor", "agent", "body")
 EVENTS_DIR = ".garden/events"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS links (
@@ -26,6 +27,21 @@ CREATE TABLE IF NOT EXISTS acks (rel TEXT, digest TEXT, at TEXT, actor TEXT, PRI
 CREATE TABLE IF NOT EXISTS promoted (slug TEXT PRIMARY KEY, draft TEXT, sha TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS unpublishing (rel TEXT PRIMARY KEY, base TEXT, at TEXT, why TEXT);
 """
+
+
+def readable(ev):
+    """Whether a line of an events file is a garden event the pages can show. Anyone who can write to the vault can write
+    one, so a line of another shape is skipped, never an error on every page that lists events."""
+    if not isinstance(ev, dict) or ev.get("type") not in GARDEN_TYPES or not isinstance(ev.get("ts"), str):
+        return False
+    try:
+        datetime.datetime.fromisoformat(ev["ts"])
+    except ValueError:
+        return False
+    changes = ev.get("changes")
+    return all(isinstance(ev.get(k), (str, type(None))) for k in EVENT_TEXT) and (changes is None or isinstance(
+        changes, dict) and all(isinstance(v, list) and len(v) == 2 and all(
+            isinstance(x, (str, int, float, type(None))) for x in v) for v in changes.values()))
 
 
 class State:
@@ -134,7 +150,7 @@ class State:
             return self._events
         out, seen = [], set()
         for f in files:
-            with open(f, encoding="utf-8") as fh:
+            with open(f, encoding="utf-8", errors="replace") as fh:
                 for line in fh:
                     line = line.strip()
                     if not line or line in seen:
@@ -142,9 +158,9 @@ class State:
                     seen.add(line)
                     try:
                         ev = json.loads(line)
-                    except ValueError:
+                    except (ValueError, RecursionError):
                         continue
-                    if ev.get("type") in GARDEN_TYPES:
+                    if readable(ev):
                         out.append(ev)
         out.sort(key=lambda ev: ev.get("ts", ""))
         self._events, self._events_key = out, key
