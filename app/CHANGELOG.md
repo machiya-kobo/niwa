@@ -3,6 +3,17 @@
 Niwa follows [SemVer](https://semver.org). Before 1.0, a new feature, a changed default or setting, or a changed API
 field is a minor bump, and a fix or wording change is a patch. Settings are listed in the README.
 
+## 0.24.0
+
+Niwa shows the blog beside the garden: step 3 of making it the blog's desk. It only reads, and it shows all of this on your own pages only.
+
+- **Your blog's posts in the Stream.** Each live post shows on its date, from its file name, as "posted to the blog", with its title and description. Each post waiting for its publish approval shows on its date as "waiting for approval". Older weeks count both in their summary. Drafts and posts being withdrawn don't show.
+- **Links to the public blog** with the new `NIWA_BLOG_PUBLIC_URL`: a live post links there, plus its `/blog/YYYY/<slug>/`. Without it a post links its preview, and with neither there is no link. A bad value turns these links off and never stops Niwa. The start line and the Blog tab say why, never the value.
+- **Cited in the Blog**, on a note's page next to Linked From: the live posts that link the note's public garden page (`NIWA_GARDEN_URL`), its Kura page (`NIWA_KURA_URL`) or `[[it]]`.
+- **Linked from the garden**, on a post's Blog tab row: the published notes that link the post's public or preview address, each linked to its page.
+- Niwa works these out from the blog clone it already fetches and the garden's notes, again when either changes. No new fetch, no write. A blog that can't be read leaves the pages as they were.
+- **The public garden, Gemini, Gopher and the feed show none of it.** Their sweeps now run with blog entries in the Stream and a note a post cites. Showing the links to visitors is a later choice.
+
 ## 0.23.0
 
 Niwa publishes your blog's drafts: step 2 of making it the blog's desk.
