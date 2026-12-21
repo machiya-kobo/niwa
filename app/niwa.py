@@ -386,13 +386,14 @@ shell.KURA_URL = os.environ.get("NIWA_KURA_URL", "").rstrip("/")
 
 
 def clone_once():
-    """The first clone (ssh or https or file). After that GitSync pulls, rebases and pushes."""
+    """The first clone (ssh or https or file). After that GitSync pulls, rebases and pushes. core.symlinks=false from the
+    first checkout on, as GitSync sets it before each pull: a link in the vault becomes a plain file."""
     if os.path.isdir(os.path.join(REPO, ".git")) or not REPO_URL:
         return
     os.makedirs(REPO, exist_ok=True)
     print("niwa: cloning %s%s" % (redact(REPO_URL), (" (objects from %s)" % REFERENCE) if REFERENCE else ""), flush=True)
     ref = ["--reference", REFERENCE] if REFERENCE else []
-    subprocess.run(["git", "clone", "-q", *ref, "--", REPO_URL, REPO], check=True, timeout=3600)
+    subprocess.run(["git", "clone", "-q", "-c", "core.symlinks=false", *ref, "--", REPO_URL, REPO], check=True, timeout=3600)
 
 
 def borrow_reference():

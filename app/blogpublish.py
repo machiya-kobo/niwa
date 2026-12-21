@@ -13,7 +13,8 @@ forced. The blog's prepare step, its publish approval and its release step do th
 Small and auditable by construction:
   - every git call goes through Publisher.git, which runs only the verbs in WRITE_GIT, with the write key as its own
     core.sshCommand on the command line (key file, IdentitiesOnly, BatchMode, the read clone's known-hosts handling)
-    and no GIT_* setting from Niwa's environment (GIT_SSH_COMMAND would win over the key);
+    and no GIT_* setting from Niwa's environment (GIT_SSH_COMMAND would win over the key), and no git config but the
+    read clone's own (a url.<x>.pushInsteadOf in ~/.gitconfig would send the push elsewhere);
   - the one push is `git push --porcelain --no-verify <blog url> <commit>:refs/heads/main` (--no-verify: no pre-push
     hook of the read clone's runs; the blog's own hooks still do), and git() refuses any other shape: no +, no other
     ref, no --force, --delete, --all, --mirror or --tags;
@@ -105,7 +106,8 @@ class Publisher:
         clone's objects only as an alternate) and the commit's author: NIWA_GIT_NAME and NIWA_GIT_EMAIL."""
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         name, email = self.author
-        env.update(GIT_TERMINAL_PROMPT="0", GIT_INDEX_FILE=os.path.join(work, "index"),
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0",
+                   GIT_INDEX_FILE=os.path.join(work, "index"),
                    GIT_OBJECT_DIRECTORY=os.path.join(work, "objects"),
                    GIT_ALTERNATE_OBJECT_DIRECTORIES=os.path.join(os.path.abspath(self.blog.path), "objects"),
                    GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email, GIT_COMMITTER_NAME=name, GIT_COMMITTER_EMAIL=email)

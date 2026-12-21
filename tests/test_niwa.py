@@ -5082,6 +5082,41 @@ class BlogPublishTest(unittest.TestCase):
         self.assertEqual(self.bp.Publisher(b, "/keys/w k", "/etc/niwa/kh").ssh_command(),
                          "ssh -i '/keys/w k' -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile=/etc/niwa/kh")
 
+    def test_the_push_reads_no_git_config_of_the_machines(self):
+        """0.26.0: a pushInsteadOf in ~/.gitconfig can't send the push to another repository."""
+        home, other = tempfile.mkdtemp(dir=TMP), os.path.join(tempfile.mkdtemp(dir=TMP), "other.git")
+        git(TMP, "init", "-q", "--bare", other)
+        where = tempfile.mkdtemp(dir=TMP)
+        _, url = small_blog(where, {"_drafts/a.md": b"---\ntitle: a\n---\nx\n"})
+        with open(os.path.join(home, ".gitconfig"), "w") as f:
+            f.write('[url "file://%s"]\n\tpushInsteadOf = %s\n' % (other, url))
+        import blog
+        import blogpublish
+        repo = blog.BlogRepo(url, os.path.join(where, "clone.git"))
+        self.assertTrue(repo.sync(), repo.error)
+        pub = blogpublish.Publisher(repo, os.path.join(where, "key"))
+        blob = repo.entries(repo.heads["main"], ("_drafts/",))["_drafts/a.md"][1]
+        with mock.patch.dict(os.environ, HOME=home), mock.patch.object(sys, "stdout", io.StringIO()):
+            sha = pub.publish("_drafts/a.md", blob)
+        self.assertEqual(remote_refs(url)["refs/heads/main"], sha)
+        self.assertEqual(remote_refs("file://" + other), {})
+
+    def test_the_first_clone_checks_out_a_link_as_a_plain_file(self):
+        """0.26.0: before the first pull too, so nothing Niwa reads or writes goes through it."""
+        where = tempfile.mkdtemp(dir=TMP)
+        work = os.path.join(where, "work")
+        os.makedirs(work)
+        git(work, "init", "-q")
+        os.symlink("/etc/hostname", os.path.join(work, "Link.md"))
+        git(work, "add", "-A")
+        git(work, "commit", "-q", "-m", "x")
+        with mock.patch.object(niwa, "REPO", os.path.join(where, "vault")), mock.patch.object(niwa, "REPO_URL", "file://" + work), \
+                mock.patch.object(niwa, "REFERENCE", ""), mock.patch.object(sys, "stdout", io.StringIO()):
+            niwa.clone_once()
+        self.assertFalse(os.path.islink(os.path.join(where, "vault", "Link.md")))
+        with open(os.path.join(where, "vault", "Link.md")) as f:
+            self.assertEqual(f.read(), "/etc/hostname")
+
     def test_it_writes_nothing_into_the_read_clone(self):
         work, url, b, pub = self.make({"_drafts/D.md": b"---\ntitle: D\n---\nx\n"})
 
