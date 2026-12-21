@@ -29,8 +29,12 @@ from vaultkit.vault import Vault
 # "<https:" and "<name@" aren't).
 CANDIDATE = re.compile(r"(?P<comment><!--)|(?P<decl><!(?:\[CDATA\[|doctype\b)?)|(?P<pi><\?)"
                        r"|(?P<end></(?P<endname>[a-z][^\s/>`]*)[^>]*>)|(?P<start><(?P<name>[a-z][^\s/>`:@]*)(?=[\s/>]))", re.I)
-# A link definition, as Python-Markdown reads one: "[name]: address (title)". Unused, it is a comment in all but name.
-DEFINITION = re.compile(r"^ {0,3}\[([^\[\]\n]*)\]:[ ]*\n?[ ]*(\S+)[ ]*(?:\n[ ]*)?(?:([\"'])(.*)\3[ ]*|\((.*)\)[ ]*)?$", re.M)
+# A link definition, as Python-Markdown reads one: "[name]: address (title)", in a list item or a quote too. Unused, it is
+# a comment in all but name. NAMED finds every "[name]:", for one that DEFINITION doesn't follow to its end.
+DEFINITION = re.compile(r"^(?:[ \t]*(?:>|[-*+][ \t]|\d{1,9}[.)][ \t]))*[ \t]*(?P<def>\[([^\[\]]*)\]:[ \t]*(?:\n[ \t>]*)?(\S+)[ \t]*"
+                        r"(?:\n[ \t>]*)?(?:([\"'])(.*)\4[ \t]*|\((.*)\)[ \t]*)?)$", re.M)
+NAMED = re.compile(r"\[([^\[\]]*)\](?=:)")
+CODE = re.compile(r"<code\b[^>]*>.*?</code>", re.S)
 TAG_REST = re.compile(r"(?:[^>\"']|\"[^\"]*\"|'[^']*')*+>")
 ATTR = re.compile(r"\b(href|src|alt)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'>]+))", re.I)
 INLINE = {"a", "abbr", "b", "code", "del", "em", "i", "ins", "kbd", "mark", "s", "small", "span", "strong", "sub", "sup", "u"}
@@ -92,24 +96,50 @@ class Visible:
 def read(body):
     """The Visible of a note's body (no front matter)."""
     found = list(CANDIDATE.finditer(body))
-    links = [m for m in DEFINITION.finditer(body) if not used(m.group(1), body)]
-    if not found and not links:
+    names = [m for m in NAMED.finditer(body)]
+    links = known = []
+    if names:
+        page, known = page_html(body), list(DEFINITION.finditer(body))
+        there = shown(body, [m.end(2) for m in known])
+        known = [m for m in known if m.end(2) not in there]                         # the others are code
+        links = [m for m in known if not used(m.group(2), m.group(3), body, page)]
+        found = [m for m in found if not any(a.start("def") <= m.start() < a.end("def") for a in links)]
+    if not found and not names:
         return Visible(body, body)
-    seen = shown_marks(body, found, links)
+    seen = shown_marks(body, found)
     tags, hidden = spans(body, found, links, seen)
     markdown = without(body, hidden)
     page = page_text(body)
     squeeze = lambda text: re.sub(r"\s+", "", text)
     exact = not hidden or squeeze(page_text(markdown)) == squeeze(page)
+    if names and exact:                           # a definition nothing above knew for one: the page says so
+        exact = not lost(body, names, [m.span("def") for m in known] + hidden)
     return Visible(markdown, stripped(body, tags, hidden) if exact else page, tags, hidden, exact)
 
 
-def used(label, body):
-    return len(re.findall(r"\[%s\](?!:)" % re.escape(label), body, re.I)) > 0
+def used(label, address, body, page):
+    """Does the page link this definition's address? (A "[x]" in code or a task list isn't a link.)"""
+    return bool(re.search(r"\[%s\](?!:)" % re.escape(label), body, re.I)) and html.escape(address.strip("<>")) in page
 
 
-def shown_marks(body, found, links):
-    """The numbers of the markers the page shows: found's by index, then links'."""
+def lost(body, names, known):
+    """Is there a "[name]:" the page doesn't show, outside the spans we know?"""
+    left = [m for m in names if not any(a <= m.start() < b for a, b in known)]
+    return len(shown(body, [m.end(1) for m in left])) < len(left)
+
+
+def shown(body, spots, code=True):
+    """The offsets among `spots` whose place in the text shows on the page, in code too unless `code` is False."""
+    out, at = [], 0
+    for k, spot in enumerate(spots):
+        out += [body[at:spot], MARK % k]
+        at = spot
+    said = page_html("".join(out) + body[at:])
+    return [spots[k] for k in sorted({int(n) for n in MARKED.findall(said if code else CODE.sub("", said))})]
+
+
+def shown_marks(body, found):
+    """The numbers of the markers the page shows, one for each of `found`."""
     puts = []
     for k, m in enumerate(found):
         if m.lastgroup and m.group("end"):
@@ -118,7 +148,6 @@ def shown_marks(body, found, links):
                         (m.start() + 2 + len(m.group("endname")), " " + MARK % k))
         else:
             puts.append((m.end(), (" " if m.group("start") else "") + MARK % k))
-    puts += [(m.end(1), MARK % (len(found) + k)) for k, m in enumerate(links)]
     out, at = [], 0
     for where, mark in sorted(puts):
         out += [body[at:where], mark]
@@ -130,12 +159,12 @@ def spans(body, found, links, seen):
     """(the live tags that stay, [(start, end, name)], what the page doesn't show, [(start, end)])."""
     tags, hidden, pos = [], [], 0
     everything = sorted([(m.start(), k, m) for k, m in enumerate(found)] +
-                        [(m.start(), len(found) + k, None) for k, m in enumerate(links)], key=lambda t: t[:2])
+                        [(m.start("def"), len(found) + k, None) for k, m in enumerate(links)], key=lambda t: t[:2])
     for start, k, m in everything:
         if start < pos or (k in seen and not (m and m.group("end"))):
             continue                              # inside something already read, or the page shows it: code
         if m is None:
-            pos = links[k - len(found)].end()
+            pos = links[k - len(found)].end("def")
             hidden.append((start, pos))
         elif m.group("end"):
             if m.group("endname").lower() not in DROP_WITH_CONTENT and k not in seen:

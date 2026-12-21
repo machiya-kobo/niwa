@@ -76,6 +76,8 @@ The draft holds only what the garden publishes of the note: its Garden section, 
 
 Fill in its category, then publish it from the Blog tab.
 
+The check also warns about kramdown's own commands outside code (0.26.0), such as `{::comment}` and `{: .class}`: the garden shows them as text, and the blog would act on them and may hide what follows.
+
 Niwa refuses, and writes nothing, when:
 
 - the check finds an error in the draft or in a file name. A tailnet name counts, as it does for a blog post, even though the garden only warned about it;

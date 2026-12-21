@@ -3284,6 +3284,18 @@ class VisibleTest(unittest.TestCase):
                 ("one<br>two", None, "one two")):
             v = visible.read(body)
             self.assertEqual((v.markdown, v.plain, v.exact), (markdown if markdown is not None else body, plain, True), body)
+        for body, plain in (("- [x]: zqhidden\n- b", "- \n- b"), ("> [x]: zqhidden\n> b", "> \n> b"),
+                            ("1. a\n\n    [x]: https://zqhidden.example 'zqhidden'\n", None), ("> - [x]: zqhidden", None),
+                            ("- a\n\n    > [x]: zqhidden\n", None), ("> [x]:\n> zqhidden\n", None), ("* [x y]: <zqhidden> (zqhidden)", None),
+                            ("- [ ] `[x]` b\n\n[x]: zqhidden\n", None), ("[a\nb]: zqhidden\n\ntext", None), ("+ + [x]: zqhidden", None)):
+            v = visible.read(body)                                                      # 0.26.0: unused, in a list or a quote
+            self.assertNotIn(self.HID, visible.page_html(body), body)
+            self.assertNotIn(self.HID, v.plain + v.markdown if v.exact else v.plain, body)
+            self.assertEqual(v.plain if plain else None, plain, body)
+        for body in ("- [x]: https://a.example\n- [b][x]\n", "- [x] done\n- [ ]: to do later\n", "See [1]: this.\n", "- `[x]: y`\n",
+                     "    [x]: y\n", "```\n[x]: y\n```\n", "[[Note]]: text\n"):
+            v = visible.read(body)
+            self.assertEqual((v.markdown, v.plain, v.exact), (body, body, True), body)
         with mock.patch.object(visible, "without", lambda body, hidden: body + "!"):    # should the two ever differ,
             v = visible.read("one <!-- x --> two **b**")                                  # the page's own text it is
             self.assertEqual((v.exact, v.plain.strip()), (False, "one  two b"))
@@ -6329,6 +6341,19 @@ class BlogPromoteTest(unittest.TestCase):
         status, _, _ = self.press("Notes/Kiln", confirm="1", digest=d.digest)
         self.assertEqual(status, 422)
         self.assertEqual(remote_refs(self.url), before)
+
+    def test_kramdowns_own_commands_warn(self):
+        """0.26.0: the blog's Markdown takes {::comment} and {: .class} for commands; the garden shows them as text."""
+        def rules(body):
+            path = write_note("Notes/Commands.md", "---\ntitle: Commands\npublish: true\n---\n" + body)
+            self.made += [path] if path not in self.made else []
+            return [f[:3] for f in self.build("Notes/Commands").found]
+        for command in ("{::comment}\ngone\n{:/comment}", "{: .big}", "{:toc}", "{:.big #x}", "{:x: .big}", "{::nomarkdown}", "a {:/} b"):
+            found = rules("One.\n\n%s\n" % command)
+            self.assertEqual({f[1:] for f in found}, {("warn", "kramdown")}, command)
+            self.assertEqual(found[0][0], 11, command)
+        for text in ("`{: .big}`", "```\n{::comment}\n```", "{x: 1}", "a {:> b", "`f\"{:d}\"`"):
+            self.assertEqual(rules("One.\n\n%s\n" % text), [], text)
 
     def test_liquid_refuses_and_other_html_warns(self):
         """0.25.1: Jekyll runs Liquid, in code too, where the garden shows it as text; HTML goes along as it is."""

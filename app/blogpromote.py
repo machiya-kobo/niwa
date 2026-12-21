@@ -44,6 +44,7 @@ MAX_NAME = 200           # bytes in the draft's file name: file systems stop at 
 TAG = re.compile(r"[a-z0-9-]+\Z")
 SIZE = re.compile(r"\d+(?:x\d+)?\Z")              # ![[file.png|300]], ![[file.png|300x200]]: a size, not alt text
 LIQUID = re.compile(r"\{[{%]")
+KRAMDOWN = re.compile(r"\{:(?::|/|[ \t]*[.#\w])[^{}\n]*\}")      # {::comment}, {:/comment}, {: .class}, {:toc}, {:name: .class}
 H1 = re.compile(r"#[ \t]+(.*?)[ \t]*#*[ \t]*\Z")
 
 
@@ -179,10 +180,13 @@ def build(note, garden, posts, deny=None):
 
 def copied(draft, exact):
     """What the note's page and the blog would treat differently, as findings: Liquid anywhere in the draft (an error),
-    HTML that stays in it (a warning), and HTML Niwa can't copy the way the page shows it (an error)."""
+    kramdown's own commands outside code and HTML that stays in it (warnings), and HTML Niwa can't copy the way the page shows it (an error)."""
     line = lambda text, at: text.count("\n", 0, at) + 1
     found = {(line(draft.text, m.start()), "error", "liquid", "Liquid ({% or {{), which the blog would run", "")
              for m in LIQUID.finditer(draft.text)}
+    if "{:" in draft.text:
+        found |= {(line(draft.text, at), "warn", "kramdown", "a kramdown command ({:: or {:), which the blog acts on and may "
+                   "hide text by", "") for at in visible.shown(draft.text, [m.start() for m in KRAMDOWN.finditer(draft.text)], code=False)}
     head = FRONT_RE.match(draft.text).group(0)
     fields = head.split("\n")
     parts = [(0, draft.text[len(head):], head.count("\n"))] + [(1, fields[i], i) for i in (1, 2)]     # title, description
