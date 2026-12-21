@@ -22,7 +22,8 @@ affects. You'll get an answer within a week, and a fix or a plan before anything
 - **Tokens:** Niwa's Konbini token (`NIWA_KONBINI_TOKEN_FILE`), the owner's Nogon token (`NIWA_NOGON_TOKEN_FILE`) or a
   caller's token reaching a log line, a page, `/api/status`, the `nogon` command line, or any host but the one it is for.
 - **Nogon sign-in** (`NIWA_AUTH=nogon`): a Nogon account outside `NIWA_NOGON_USERS` getting in, a signed-out caller
-  getting the Tailscale fallback, `return=` sending a browser to another site, or the mode starting on a public bind
+  getting the Tailscale fallback, a token or an app's session (the owner's own account included) publishing, tending or
+  dismissing a note or writing to the blog, or its event reading as the owner's browser, `return=` sending a browser to another site, or the mode starting on a public bind
   without `NIWA_BIND_BEHIND_PROXY`.
 - **Reading what isn't published:** an unpublished note, its title or its text, or an image only unpublished notes
   show, reaching the website, the public garden, Gemini or Gopher; a note under a `NIWA_PRIVATE_FOLDERS` folder being

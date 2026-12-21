@@ -1,6 +1,7 @@
 """The garden's writes: publish/unpublish, stage/confidence/pin, suggestions. Owner only, except suggest (agents may
 suggest a note; they never publish). Who is the owner: with Machiya's identity file, the caller's `niwa` `publish`
-grant (the handler passes it as `power`); without one, a write labelled "web" (the owner's form posts). Each write edits frontmatter lines only (vaultkit's
+grant (the handler passes it as `power`); with the Nogon sign-in, the owner's browser and never a token (`power` too);
+otherwise a write labelled "web" (the owner's form posts). Each write edits frontmatter lines only (vaultkit's
 edit_front, the same code Konbini uses), records a garden event in `.garden/events/`, and joins the next batch
 commit by `garden`, which vaultkit.GitSync pulls, replays onto upstream if needed, and pushes.
 """
@@ -19,7 +20,8 @@ class WriteError(EditError):
 
 
 def owner_only(agent, power, message):
-    """power: the identity file's answer (True/False), or None without one, when the "web" label decides as before.
+    """power: the identity file's or the Nogon sign-in's answer (True/False), or None without either, when the "web"
+    label decides as before.
     `agent` is then only a label for the events."""
     if not (agent == "web" if power is None else power is True):
         raise WriteError(403, message)

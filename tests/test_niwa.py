@@ -849,6 +849,65 @@ class NogonSignInTest(unittest.TestCase):
         self.assertEqual(as_("/api/suggest", dict(self.cookie(), Origin=BASE), json_body=body)[0], 404)   # past the gate
         self.assertEqual(as_("/api/suggest", {"X-Access-Token": self.TOKEN}, json_body=body)[0], 404)
 
+    def test_only_the_owners_browser_makes_the_owners_writes_a_token_reads_and_suggests(self):
+        """0.25.1: every token of the owner's account is the owner to nogonauth, so the owner's writes look at how the
+        caller signed in (through the real resolver): the sign-in's cookie or the Tailscale login, never a token or an
+        app's session, whatever Origin and X-Agent it sends."""
+        import blog
+        import blogpublish
+        self.helper.sessions[self.SID] = "owner"
+        self.helper.tokens[self.TOKEN] = "owner"
+        path = write_note("Notes/Tokened.md", "---\ntitle: Tokened\n---\nA note.\n")
+        self.addCleanup(lambda: (os.remove(path), setattr(niwa.garden, "revision", niwa.garden.revision + "x")))
+        _, url = small_blog(tempfile.mkdtemp(dir=TMP), {"_drafts/a.md": b"---\ntitle: a\n---\nx\n"})
+        repo = blog.BlogRepo(url, os.path.join(tempfile.mkdtemp(dir=TMP), "clone.git"))
+        self.assertTrue(repo.sync(), repo.error)
+        pub = blogpublish.Publisher(repo, os.path.join(TMP, "key"), "", ("garden", "garden@niwa"))
+        blob = repo.entries(repo.heads["main"], ("_drafts/",))["_drafts/a.md"][1]
+        writes = [("/publish", {"rel": "Notes/Tokened.md", "on": "1", "confirm": "1"}),
+                  ("/meta", {"rel": "Notes/Tokened.md", "growth": "evergreen"}),
+                  ("/dismiss", {"rel": "Notes/Tokened.md"}),
+                  ("/blog/publish", {"path": "_drafts/a.md", "blob": blob, "confirm": "1"}),
+                  ("/blog/promote", {"slug": "Notes/Paper lanterns", "confirm": "1", "digest": "0" * 64})]
+        programs = [{"X-Access-Token": self.TOKEN}, {"Authorization": "Bearer " + self.TOKEN},
+                    {"Authorization": "Bearer " + self.SID}, dict(self.cookie(), **{"X-Access-Token": self.TOKEN})]
+        with mock.patch.object(niwa, "blog", repo), mock.patch.object(niwa, "blog_publisher", pub), \
+                mock.patch.object(sys, "stdout", io.StringIO()):
+            refs, events = remote_refs(url), len(niwa.state.load_events())
+            for who in programs:
+                for extra in ({}, {"X-Agent": "web"}, {"X-Agent": "some-agent"}):
+                    for route, form in writes:
+                        st, _, body = as_(route, dict(who, Origin=BASE, **extra), form)
+                        self.assertEqual(st, 403, (who, extra, route))
+                        self.assertIn("only the owner", body)
+            self.assertEqual(remote_refs(url), refs)
+            self.assertEqual(len(niwa.state.load_events()), events)
+            with open(path) as f:
+                self.assertEqual(f.read(), "---\ntitle: Tokened\n---\nA note.\n")
+            # reading and suggesting stay, the owner's full status too; no event calls a program "web"
+            for who in programs:
+                self.assertEqual(as_("/n/Notes/Tokened", who)[0], 200)
+                self.assertIn("publish", json.loads(as_("/api/status", who)[2])["blog"])
+                for extra, name in (({}, "api"), ({"X-Agent": "web"}, "api"), ({"X-Agent": "some-agent"}, "some-agent")):
+                    st, _, body = as_("/api/suggest", dict(who, Origin=BASE, **extra), json_body={"path": "Notes/Tokened.md"})
+                    self.assertEqual((st, json.loads(body)["agent"]), (201, name))
+            # the owner's browser: the sign-in's cookie, then the Tailscale login while sign-in is down, then with no helper
+            for n, who in enumerate((self.cookie(), self.LOGIN, self.LOGIN)):
+                if n == 1:
+                    self.helper.down, niwa.NOGON_AUTH.health = True, (None, True)     # (forget the last good answer)
+                if n == 2:
+                    niwa.NOGON_AUTH.standalone = True
+                st, _, body = as_("/meta", dict(who, Origin=BASE), {"rel": "Notes/Tokened.md", "growth": "budding" if n % 2
+                                                                    else "evergreen"})
+                self.assertEqual(st, 302, body)
+                self.assertEqual((last_event()["type"], last_event()["agent"]), ("garden", "web"))
+            self.helper.down, niwa.NOGON_AUTH.standalone = False, False
+            niwa.NOGON_AUTH.health = (None, True)
+            st, _, body = as_("/blog/publish", dict(self.cookie(), Origin=BASE), writes[3][1])
+            self.assertEqual(st, 200, body)
+            self.assertNotEqual(remote_refs(url)["refs/heads/main"], refs["refs/heads/main"])
+        niwa.sync.commit()
+
     def test_the_accounts_preferences_are_forwarded_and_draw_the_first_page(self):
         self.helper.sessions[self.SID] = "owner"
         self.helper.account = {"theme": "night", "palette": "nord", "text_size": "large"}
@@ -1961,6 +2020,17 @@ class IdentityTest(unittest.TestCase):
         self.assertFalse(niwa.garden.get("Notes/Identity").published)
         with open(self.note) as f:
             self.assertNotIn("growth", f.read())
+
+    def test_a_token_is_never_recorded_as_the_web(self):
+        """0.25.1: an owner's token may tend with an identity file (its grant says so), but its event never says "web"."""
+        from vaultkit import identity
+        niwa.IDENTITY.resolve = lambda headers, client="": identity.Result(
+            identity.Principal("owner", "person", owner=True, via="token:abc"))
+        self.addCleanup(delattr, niwa.IDENTITY, "resolve")
+        for extra, name in (({}, "api"), ({"X-Agent": "laptop"}, "laptop")):
+            st, _, body = as_("/dismiss", self.origin(extra), {"rel": "Notes/Identity.md"})
+            self.assertEqual(st, 302, body)
+            self.assertEqual(last_event()["agent"], name)
 
     def test_a_reader_only_reads(self):
         self.assertEqual(as_("/stream", self.READER)[0], 200)

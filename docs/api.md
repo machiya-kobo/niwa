@@ -21,5 +21,7 @@ With an identity file (`MACHIYA_IDENTITY_FILE`), vaultkit's `signin` adds the fi
 - `GET /api/prefs`, `PUT /api/prefs {"prefs": {"key": "value" or null}}`: the caller's own preferences (keys `[a-z0-9_.-]`, string values up to 4 KB, 100 keys; `null` removes one), stored in `prefs.sqlite3` next to `NIWA_DB`. Needs the `niwa` `read` grant. A PUT made with a session cookie, a Tailscale or proxy login must be same-origin; one with a token needn't. Without an identity file it is there too: `NIWA_USERS` (or open mode) decides who gets in, and the preferences are the Tailscale login's (stored under a hash of it) or, with `NIWA_AUTH=open`, the one local owner's. Every page then carries `<meta name="machiya-prefs">`, so theme and text size follow the person to another device.
 
 Publishing, stages and dismissals are same-origin form posts from the owner's pages; agents get 403 and may only
-suggest. With an identity file that takes the `niwa` `publish` grant. Agents send their token as
+suggest. With an identity file that takes the `niwa` `publish` grant. With `NIWA_AUTH=nogon` it takes your browser's
+sign-in (or the Tailscale login it falls back to): a token gets 403, your own account's included, and still reads,
+suggests and gets the full `/api/status`. An event names a program by its `X-Agent`, or `api`, never `web`. Agents send their token as
 `Authorization: Bearer mch_…`, and `X-Agent` names them in the garden's events.

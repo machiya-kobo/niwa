@@ -492,6 +492,9 @@ else:
     blog, blog_links = None, None
 # The owner's two writes to the blog, Publish on a draft and Promote to post on a note: with the write key only.
 BLOG_WRITES = ("/blog/publish", "/blog/promote")
+# How nogonauth proves the owner's browser (Handler.browser_owner): the sign-in's cookie, or the Tailscale login. Its
+# other answers, "token" and "app", are programs.
+BROWSER_VIA = ("nogon", "tailscale", "fallback")
 # Publish is on only with the blog on and a write key Niwa can read; a key it can't read leaves it off (the start line
 # says so, never the path) rather than stopping the garden.
 BLOG_PUBLISH_ERROR = ""
@@ -714,11 +717,22 @@ def make_handler(listener):
         def may(self, action):
             """A grant beyond read: "suggest" (POST /api/suggest) or "publish" (publish, dismiss, the garden fields).
             Decided by the identity file, never by a header the caller writes. Without one, everyone the gate admits
-            may, as before (the owner powers still need a same-origin form post, and writer.py the "web" label)."""
+            may, as before (the owner powers still need a same-origin form post, and writer.py the "web" label or, with
+            the Nogon sign-in, browser_owner())."""
             if IDENTITY is None:
                 return self.allowed()
             who = self.who()
             return self.allowed() and who.principal.can("niwa", action)
+
+        def browser_owner(self):
+            """With the Nogon sign-in, whether this is the owner's browser: signed in to Nogon ("nogon"), or let in by
+            the Tailscale login while sign-in is down or has no helper ("fallback", "tailscale"). A token or an app's
+            session also proves the owner's account, but a program holds it: it reads and suggests, and never makes the
+            owner's writes. None in the other modes, which decide as before."""
+            if NOGON_AUTH is None:
+                return None
+            who = self.hres()
+            return bool(who) and who.principal.via in BROWSER_VIA
 
         def owner(self):
             """The full /api/status (where Konbini and Nogon are, what they answered): the owner only. Without an
@@ -1181,16 +1195,22 @@ def make_handler(listener):
                 if NOGON_AUTH is not None and self.hres().principal.via == "nogon" and not self.same_origin():
                     raise WriteError(403, "cross-site post refused")       # the machiya_sso cookie does too
                 actor, agent = self.actor(), self.agent()
-                if api and agent == "web" and not self.same_origin():
-                    agent = "api"
+                by_browser = self.browser_owner()         # None without the Nogon sign-in
+                program = by_browser is False or IDENTITY is not None and \
+                    self.who().principal.via.startswith(("token:", "device:"))
+                if agent.strip().lower() == "web" and (program or api and not self.same_origin()):
+                    agent = "api"                         # a program that doesn't name itself is never "web"
                 # The label the events record: "web" for the owner's form posts, as before; with an identity file
-                # X-Agent still names the session that did it, and the power to do it comes from the grant (power).
-                label = agent if IDENTITY is not None else "web" if not api else agent
-                power = self.may("publish") if IDENTITY is not None else None
+                # X-Agent still names the session that did it, and the power to do it comes from the grant (power). With the
+                # Nogon sign-in the power is the owner's browser's alone.
+                label = agent if IDENTITY is not None or by_browser is False else "web" if not api else agent
+                power = self.may("publish") if IDENTITY is not None else by_browser
                 if path in ("/dismiss", "/publish", "/meta") and power is False:
-                    raise WriteError(403, "only the owner tends the garden (niwa publish)")
+                    raise WriteError(403, "only the owner tends the garden (niwa publish)" if IDENTITY is not None else
+                                     "only the owner tends the garden, signed in with a browser")
                 if path in BLOG_WRITES and (power is False or not self.owner() or api):
-                    raise WriteError(403, "only the owner publishes to the blog")
+                    raise WriteError(403, "only the owner publishes to the blog" + (
+                        ", signed in with a browser" if by_browser is False else ""))
                 if path in ("/api/suggest", "/api/garden/suggest"):
                     if not self.may("suggest"):
                         raise WriteError(403, "not allowed to suggest (niwa suggest)")
