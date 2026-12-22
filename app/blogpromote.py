@@ -31,7 +31,7 @@ import os
 import re
 import unicodedata
 
-from vaultkit import EMBED_RE, FRONT_RE, IMAGE_EXT, LINK_RE, MDIMG_RE, _str
+from vaultkit import EMBED_RE, FRONT_RE, IMAGE_EXT, LINK_RE, MDIMG_RE, _str, sub_outside_code
 
 import blog as blog_mod
 import garden as garden_mod
@@ -166,15 +166,16 @@ def build(note, garden, posts, deny=None):
     h = H1.match(first.strip())
     if h and h.group(1).strip().lower() == title.lower():
         body = rest.strip("\n")
-    body = EMBED_RE.sub(embed, body)
-    body = MDIMG_RE.sub(mdimg, body)
-    body = LINK_RE.sub(link, body)
+    for rx, made in ((EMBED_RE, embed), (MDIMG_RE, mdimg), (LINK_RE, link)):      # code stays as it is, as on the page
+        body = sub_outside_code(rx, made, body)
     if missing:
         raise Refused(409, "it embeds an image the garden doesn't have: %s" % ", ".join(sorted(set(missing))))
     path = blog_mod.DRAFTS + slug + ".md"
     text = front(title, _str(note.fm.get("summary")), tags_line(note.tags)) + "\n" + body.strip() + "\n"
     draft = Draft(title, path, text, sorted(images.items()))
-    draft.found = sorted(scan(draft, deny) + copied(draft, seen.exact), key=lambda f: (f[0] == 0, f[0]))
+    hidden = [(0, "error", *garden_mod.RULES[label], "") for _, label, rx in garden_mod.CHECKS if rx is garden_mod.COMMENTS
+              and visible.comments(FRONT_RE.sub("", note.text, count=1))]     # published anyway, and still not copied
+    draft.found = sorted(scan(draft, deny) + copied(draft, seen.exact) + hidden, key=lambda f: (f[0] == 0, f[0]))
     return draft
 
 
@@ -209,6 +210,6 @@ def scan(draft, deny=None):
     for path, data in draft.files:
         name = path.split("/", 1)[1]
         for text, where in ((name, "a file name"), (images_mod.words(name, data), "the text of an SVG image")):
-            for f in sorted({(sev, rule, message) for _, sev, rule, message in garden_mod.scan_lines(text, deny)}):
+            for f in sorted({(sev, rule, message) for _, sev, rule, message in garden_mod.scan_lines(text, deny, False)}):
                 found.append((0, "error" if f[1] in check.PUBLIC_ERRORS else f[0], f[1], "%s in %s" % (f[2], where), ""))
     return found

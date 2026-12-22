@@ -5,11 +5,12 @@ the tags that go with their content (script, style, form, svg, …) and every at
 search, the descriptions and a promoted draft are made from the Markdown itself, so what the page leaves out has to be
 left out of it first. read() does that, once for all of them:
 
-  markdown   the note's Markdown without what the page doesn't show: comments, declarations, the tags dropped with
-             their content, and link definitions nothing uses. Other HTML stays.
+  markdown   the note's Markdown without what the page doesn't show: comments (HTML's, and Obsidian's %% %% as vaultkit
+             finds them), declarations, the tags dropped with their content, and link definitions nothing uses. Other
+             HTML stays.
   plain      the same without the other HTML's tags either, for the channels that have no HTML: a link and an image
              become their Markdown, the rest its text.
-  tags       where the other HTML tags are, as offsets in the text read (Promote warns about them)
+  tags       where the other HTML tags are, as offsets in the text read, once its %% %% are out (Promote warns about them)
   hidden     where what it left out was, the same way
   exact      whether the page made from `markdown` says the same as the page made from the note. When it doesn't (HTML
              tangled with Markdown), `plain` is the page's own text and Promote refuses.
@@ -17,11 +18,14 @@ left out of it first. read() does that, once for all of them:
 Whether a "<" is HTML or code isn't guessed: the text is rendered as the page is (Vault.render) with a marker at each
 candidate, and a marker that shows up in the page's text was code. A note with none of these isn't rendered at all.
 """
+import bisect
 import html
 import re
 from html.parser import HTMLParser
 
+from vaultkit.limits import TOO_LARGE
 from vaultkit.notes import Note
+from vaultkit.regions import regions, visible as no_comments
 from vaultkit.sanitize import DROP_WITH_CONTENT
 from vaultkit.vault import Vault
 
@@ -37,6 +41,9 @@ NAMED = re.compile(r"\[([^\[\]]*)\](?=:)")
 CODE = re.compile(r"<code\b[^>]*>.*?</code>", re.S)
 TAG_REST = re.compile(r"(?:[^>\"']|\"[^\"]*\"|'[^']*')*+>")
 ATTR = re.compile(r"\b(href|src|alt)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'>]+))", re.I)
+URL = re.compile(r"[a-z][a-z0-9+.-]*://[^\s<>\"'`]*", re.I)
+NOT_ESCAPED = re.compile(r"%%(?![0-9a-f]{2})", re.I)       # "%%20" in an address is a percent sign too many, no comment
+ALL = re.compile(r".+", re.S)
 INLINE = {"a", "abbr", "b", "code", "del", "em", "i", "ins", "kbd", "mark", "s", "small", "span", "strong", "sub", "sup", "u"}
 MARK = "\ue0f0%d\ue0f1"
 MARKED = re.compile("\ue0f0(\\d+)\ue0f1")
@@ -93,19 +100,70 @@ class Visible:
         self.markdown, self.plain, self.tags, self.hidden, self.exact = markdown, plain, list(tags), list(hidden), exact
 
 
-def read(body):
-    """The Visible of a note's body (no front matter)."""
+def without_comments(text):
+    """vaultkit's visible(), until there is none left: what stood around a comment can make another once it is out."""
+    for _ in range(8):
+        text, before = no_comments(text), text
+        if text == before:
+            return text
+    return text[:text.index("%%")] if "%%" in text else text
+
+
+def comments(body):
+    """The Obsidian comments in a note's body, as matches: each pair of %% outside code and web addresses, and one that opens
+    and never closes (after a space or at the start of a line; "100%%" is text). The scan holds a note that has one:
+    Obsidian hides that text, so its author may count on nobody reading it."""
+    if "%%" not in body:
+        return []
+    code = regions(body)[0]
+    skip = sorted(code + [m.span() for m in URL.finditer(body) if not NOT_ESCAPED.search(m.group())])
+    ends, last = [], 0
+    for _, end in skip:                           # how far the spans up to each one reach
+        last = max(last, end)
+        ends.append(last)
+    marks = []
+    for m in re.finditer("%%", body):
+        k = bisect.bisect_right(skip, (m.start(), len(body))) - 1
+        if k < 0 or ends[k] <= m.start():
+            marks.append(m.start())
+    found = [(a, b + 2) for a, b in zip(marks[::2], marks[1::2])]
+    if len(marks) % 2 and not re.match(r"[\w)\]%]", body[max(0, marks[-1] - 1):marks[-1]]):
+        found.append((marks[-1], len(body)))
+    return [ALL.fullmatch(body, a, b) for a, b in found]
+
+
+def taken_out(text):
+    """The spans of a note's body that vaultkit's visible() takes out of it."""
+    out, at = [], 0
+    for start, end in regions(text)[1] if "%%" in text else ():
+        head, tail = text.rfind("\n", 0, start) + 1, text.find("\n", end)
+        tail = len(text) if tail < 0 else tail
+        if head >= at and not text[head:start].strip() and not text[end:tail].strip():
+            start, end = head, min(tail + 1, len(text))
+        elif text[start - 1:start] == " " and text[end:end + 1] == " ":
+            end += 1
+        out.append((start, end))
+        at = end
+    return out
+
+
+def read(body, sure=True):
+    """The Visible of a note's body (no front matter). sure: read the result again, and doubt it when that finds more to
+    leave out."""
+    body = without_comments(body)
     found = list(CANDIDATE.finditer(body))
     names = [m for m in NAMED.finditer(body)]
-    links = known = []
+    if not found and not names:
+        return Visible(body, body)
+    links, known, page = [], [], page_html(body)
+    if page == TOO_LARGE:                         # the page shows this line and nothing of the note: so does the rest
+        return Visible("", page_text(body), exact=False)
     if names:
-        page, known = page_html(body), list(DEFINITION.finditer(body))
+        known = list(DEFINITION.finditer(body))
         there = shown(body, [m.end(2) for m in known])
         known = [m for m in known if m.end(2) not in there]                         # the others are code
         links = [m for m in known if not used(m.group(2), m.group(3), body, page)]
         found = [m for m in found if not any(a.start("def") <= m.start() < a.end("def") for a in links)]
-    if not found and not names:
-        return Visible(body, body)
     seen = shown_marks(body, found)
     tags, hidden = spans(body, found, links, seen)
     markdown = without(body, hidden)
@@ -114,6 +172,7 @@ def read(body):
     exact = not hidden or squeeze(page_text(markdown)) == squeeze(page)
     if names and exact:                           # a definition nothing above knew for one: the page says so
         exact = not lost(body, names, [m.span("def") for m in known] + hidden)
+    exact = exact and not (hidden and sure and read(markdown, sure=False).hidden)
     return Visible(markdown, stripped(body, tags, hidden) if exact else page, tags, hidden, exact)
 
 

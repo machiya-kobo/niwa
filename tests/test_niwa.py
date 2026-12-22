@@ -149,6 +149,14 @@ def write_note(rel, text):
     return path
 
 
+def published_anyway(slug):
+    """The note, published with the owner's acknowledgement of what the scan finds in it now."""
+    note = niwa.garden.get(slug)
+    niwa.state.ack(note.rel, niwa.garden.hold_digest(note), "owner@test")
+    niwa.garden.revision += "x"
+    return niwa.garden.get(slug)
+
+
 def remote_file(rel):
     return subprocess.run(["git", "--git-dir", REMOTE, "show", "HEAD:" + rel], capture_output=True, text=True).stdout
 
@@ -3098,6 +3106,27 @@ class GardenPostsTest(unittest.TestCase):
         for rule in ("B\n\n---\n\nC", "- B\n---\nC", "| B |\n|---|\n| C |", "> B\n---\nC", "<!-- B -->\n---\nC", "***\nC"):
             self.assertEqual(g.excerpt("## Garden\n%s\n" % rule), rule + "\n")                          # a line, not a heading
 
+    def test_obsidian_comments_are_out_before_the_section_is_cut(self):
+        import sections
+        front = "---\ntitle: T\n---\n"
+        cut = lambda body: sections.cut(front + body)
+        for body, part in (("Mine.\n\n## Garden\nA %%x%% b\n\n## Mine\nzq\n", "A %%x%% b"),           # a comment in the section stays
+                           ("%%zq\n%%\n## Garden\n%%x%%\nA\n%%y%%\n## Mine\n%%zq%%\n", "%%x%%\nA\n%%y%%"),     # for the scan to hold it
+                           ("## Garden\nA\n\n%%\n## x\ny\n%%\n\nB\n\n## Mine\nzq\n", "A\n\n%%\n## x\ny\n%%\n\nB"),
+                           ("## Garden\nA\n\n%% x\n\n## Mine %%\n\nB\n", "A\n\n%% x\n\n## Mine %%\n\nB"),       # that heading shows nowhere
+                           ("## Garden\nA\n\n%% x\n## Mine\ny\n", "A\n\n%% x\n## Mine\ny"),        # never closed: all of the rest
+                           ("%%zq%%\n## Garden %%zq\nzq%%\nA\n%%zq%%\n## Updates\nB\n", "A\n%%zq%%\n\n## Updates\nB"),
+                           ("## Garden\n`%%A%%`\n\n## Mine\nzq\n", "`%%A%%`")):
+            text, why = cut(body)
+            self.assertEqual((text, why), (front + part + "\n", ""), body)
+        for body, line in (("%%\n## Garden\n%%\nzq\n", 5), ("%% ## Garden %%\nzq\n", 4), ("A\n\n%%\nGarden\n---\n%%\nzq", 7),
+                           ("%% zq\n\n## Garden\nA\n", 6), ("## Garden\nA\n%%\n## Garden\n%%\n", 7)):
+            self.assertEqual(cut(body), (None, "the Garden heading on line %d is inside an Obsidian comment (%%%%)" % line), body)
+        self.assertIn("run into each other", cut("## Garden\nA\n%%b%%%%\n\n## Mine\nzq\n")[1])
+        text, why = cut("%%\none\ntwo\n%%\n\n## Garden\n\n```\nnever closed\n")        # the line as the file has it
+        self.assertIsNone(text)
+        self.assertIn("line 11 ", why)
+
     def test_a_section_ends_wherever_commonmark_sees_a_heading(self):
         """0.26.0: whatever the lines above the heading look like."""
         import garden as g
@@ -3254,6 +3283,7 @@ class VisibleTest(unittest.TestCase):
             "<script>\nvar x = \"<b>zqhidden\";\n</script>\n\n"
             "Before <form>zqhidden <svg><title>zqhidden</title></svg> zqhidden</form> after.\n\n"
             "[//]: # (zqhidden)\n\n<?zqhidden ?>\n\n"
+            "Mid %%%%zqhidden%%%% line.\n\n%%%%\n## zqhidden\n\n![[lantern.png]] [[zqhidden]] https://zqhidden.example/\n%%%%\n\n"
             "Code: `<!-- zqinline -->`.\n\n```html\n<!-- zqfenced -->\n<form>zqform</form>\n```\n\n"
             "A <a href=\"https://e.example/a\">zqlink</a>, <https://e.example/b> and a [ref][r].\n\n[r]: https://e.example/c\n\n"
             "## Updates\n\n- %s: zqupdate <!-- zqhidden -->\n<!--\n- %s: zqhidden\n-->\n")
@@ -3262,7 +3292,8 @@ class VisibleTest(unittest.TestCase):
         import datetime
         today = datetime.date.today().isoformat()
         self.path = write_note("Notes/Veiled.md", "---\ntitle: Veiled\npublish: true\n---\n" + self.BODY % (today, today))
-        self.n = niwa.garden.get("Notes/Veiled")
+        self.assertTrue(niwa.garden.errors(niwa.garden.get("Notes/Veiled")))         # its Obsidian comments hold it
+        self.n = published_anyway("Notes/Veiled")
         self.assertTrue(self.n.published)
 
     def tearDown(self):
@@ -3328,6 +3359,8 @@ class VisibleTest(unittest.TestCase):
                             ("1. a\n\n    [x]: https://zqhidden.example 'zqhidden'\n", None), ("> - [x]: zqhidden", None),
                             ("- a\n\n    > [x]: zqhidden\n", None), ("> [x]:\n> zqhidden\n", None), ("* [x y]: <zqhidden> (zqhidden)", None),
                             ("- [ ] `[x]` b\n\n[x]: zqhidden\n", None), ("[a\nb]: zqhidden\n\ntext", None), ("+ + [x]: zqhidden", None),
+                            ("[x]: \n%%\n\nA%\n    b\n%%\n%%%\n>  c\n```\nd%%%%zqhidden`e\n> f", None),
+                            ("<!--a[x]: \n```\n[x]: <b>--><!--\n    zqhidden-->g\n~~~\n", None),
                             ("\t[x]:\n[x]:\n    zqhidden\n# h", None)):
             v = visible.read(body)                                                      # 0.26.0: unused, in a list or a quote
             self.assertNotIn(self.HID, visible.page_html(body), body)
@@ -4306,6 +4339,33 @@ class ScanLinesTest(unittest.TestCase):
         import garden as g
         self.assertEqual(sorted(g.RULES), sorted([label for _, label, _ in g.CHECKS] + [g.DENY_LABEL]))
         self.assertEqual(len({rule for rule, _ in g.RULES.values()}), len(g.RULES))        # one name each
+
+    def test_an_obsidian_comment(self):
+        """0.26.0: a pair of %%, or one that opens and never closes; not in code, a web address or after a number."""
+        import check
+        import garden as g
+        want = "an Obsidian comment (%%): Obsidian hides this text"
+        for body, lines in (("a %%b%% c", [4]), ("a\n\n%%\nb\n%%\nc %%d%%", [6, 9]), ("a\n%% b\nc", [5]), ("a %% b", [4]), ("> %%b", [4]),
+                            ("`a` %%b%% `c`", [4]), ("https://e.example/%%20a %%b%%", [4]), ("https://e.example/%%b%%", [4]),
+                            ("100%% and 50%%", [4]), ("```\n%%a%%\n```\n%%b%%", [7]),
+                            ("`%%a%%`", []), ("```\n%%a%%\n```", []), ("a\n\n    %%b%%", []), ("https://e.example/a%%20b", []),
+                            ("<https://e.example/a%%20b> [c](https://e.example/%%2Fd)", []), ("100%% done", []), ("50% and 5%", [])):
+            text = "---\ntitle: T %%x%%\n---\n" + body
+            self.assertEqual(g.scan_lines(text), [(n, "error", "obsidian-comment", want) for n in lines], body)
+        self.assertEqual(g.scan_lines("%%a%%", markdown=False), [])
+        self.assertEqual(check.scan("a\n%%b%%\n", None), [{"line": 2, "severity": "error", "rule": "obsidian-comment", "message": want}])
+        path = write_note("Notes/Hidden.md", "")
+        try:
+            for body, held in (("A %%my plan%% b.", True), ("Mine %%x%%.\n\n## Garden\n\nA.\n\n## Mine\n%%x%%\n", False),
+                               ("## Garden\n\nA.\n\n%%\nmy plan\n%%\n\n## Mine\n", True), ("Use `%%x%%`.", False)):
+                write_note("Notes/Hidden.md", "---\ntitle: Hidden\npublish: true\nsummary: S\n---\n%s\n" % body)
+                note = niwa.garden.get("Notes/Hidden")
+                self.assertEqual(note.published, not held, body)
+                self.assertEqual([label for label, _ in niwa.garden.held.get(note.rel, [])],
+                                 ["Obsidian comment, text that Obsidian hides"] * held, body)
+        finally:
+            os.remove(path)
+            niwa.garden.revision += "x"
 
     def test_lines_rules_and_no_values(self):
         import garden as g
@@ -6177,6 +6237,16 @@ class ServedImagesTest(unittest.TestCase):
         self.assertIn("=> /a/Notes/photo.jpg image: photo.jpg", text)
         self.assertNotIn("=> /a/Notes/broken.jpg", text)
 
+    def test_an_image_named_only_in_code_or_a_comment_is_not_served(self):
+        for name in ("coded", "noted"):
+            self.file("Notes/%s.jpg" % name, self.PHOTO)
+        self.made.append(write_note("Notes/Names.md", "---\ntitle: Names\npublish: true\n---\nWrite `![[coded.jpg]]`.\n\n"
+                                    "    ![x](coded.jpg)\n\n%% ![[noted.jpg]] %%\n"))
+        self.assertTrue(published_anyway("Notes/Names").published)
+        for name in ("coded", "noted"):
+            got = self.everywhere("Notes/%s.jpg" % name)
+            self.assertEqual((got["public"], got["gemini"], got["gopher"]), (None, None, None), name)
+
     def test_the_scan_reads_the_text_of_a_drawing_a_note_shows(self):
         g = niwa.garden
         svg = '<svg xmlns="http://www.w3.org/2000/svg"><metadata>10.0.0.5</metadata>%s</svg>'
@@ -6411,6 +6481,20 @@ class BlogPromoteTest(unittest.TestCase):
         status, _, _ = self.press("Notes/Kiln", confirm="1", digest=d.digest)
         self.assertEqual(status, 422)
         self.assertEqual(remote_refs(self.url), before)
+
+    def test_code_is_copied_as_it_is_and_comments_are_not(self):
+        rel = "Notes/Coded.md"
+        self.made.append(write_note(rel, "---\ntitle: Coded\npublish: true\nsummary: S\n---\nUse `[[Lantern]]` and `![[no.png]]`,%%zq%% as is.\n\n"
+                                         "```\n[[ -f x ]] && %%y%%\n```\n\nSee [[Lantern]].\n"))
+        self.assertFalse(niwa.garden.get("Notes/Coded").published)
+        with self.assertRaises(self.bp.Refused):
+            self.build("Notes/Coded")
+        published_anyway("Notes/Coded")
+        d = self.build("Notes/Coded")
+        self.assertEqual([f[1:3] for f in d.found], [("error", "obsidian-comment")])          # and Promote still refuses
+        text = d.text
+        self.assertIn("Use `[[Lantern]]` and `![[no.png]]`, as is.\n\n```\n[[ -f x ]] && %%y%%\n```\n\nSee Lantern.", text)
+        self.assertNotIn("zq", text)
 
     def test_kramdowns_own_commands_warn(self):
         """0.26.0: the blog's Markdown takes {::comment} and {: .class} for commands; the garden shows them as text."""

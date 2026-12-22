@@ -27,6 +27,7 @@ from images import BadImage
 from links import URL_RE
 from vaultkit import websafe
 from garden import CALLOUT_RE, EMBED_RE, IMAGE_EXT, LINK_RE, MDIMG_RE, STAGES
+from vaultkit import sub_outside_code
 
 # Gopher text is ASCII/ISO-8859-1; replace what it can't carry with ASCII.
 TRANSLIT = {
@@ -89,9 +90,9 @@ def to_gemtext(garden, note):
                 pending.append(("/n/" + quote(n.slug), n.title))
             return label
 
-        text = EMBED_RE.sub(embed, text)
-        text = MDIMG_RE.sub(lambda m: "[image: %s]" % (m.group(1) or os.path.basename(m.group(2))), text)
-        text = LINK_RE.sub(lambda m: link_text(m.group(1), m.group(2), m.group(3)), text)
+        text = sub_outside_code(EMBED_RE, embed, text)
+        text = sub_outside_code(MDIMG_RE, lambda m: "[image: %s]" % (m.group(1) or os.path.basename(m.group(2))), text)
+        text = sub_outside_code(LINK_RE, lambda m: link_text(m.group(1), m.group(2), m.group(3)), text)
 
         def external(url, label):
             snap, dead = garden.links.snapshot(url) if getattr(garden, "links", None) else ("", False)

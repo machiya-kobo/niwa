@@ -6,6 +6,9 @@ code, HTML blocks, and both kinds of heading ("## Name" and an underlined line).
 line and outside all of those, starts the section. When the note looks as if it has a Garden section that cut() can't be
 sure of, it says why, and garden.py holds the note: publishing it could publish what the author kept outside.
 
+Obsidian's %% comments %% are taken out first, from the whole note, so none is cut in two. The part itself keeps those that
+stand in it: the scan holds a note for them.
+
 The page itself is a second opinion, since it comes from another reader (Python-Markdown): a heading it shows inside the
 section, where cut() saw none, holds the note too (page_headings).
 """
@@ -16,6 +19,7 @@ from html.parser import HTMLParser
 
 import visible
 from vaultkit.front import FRONT_RE
+from vaultkit.regions import regions
 
 HASHES = re.compile(r"(#{1,6})(?: |$)")
 FENCE = re.compile(r"(`{3,})[^`]*$|(~{3,})")                            # a backtick fence has no backtick after it
@@ -311,6 +315,18 @@ def page_headings(body):
 
 # -- the section -------------------------------------------------------------------------------------------------------
 
+def commented(body):
+    """The line of a Garden heading inside an Obsidian comment, or None."""
+    for start, end in regions(body)[1] if "%%" in body else ():
+        lines = body[start:end].split("\n")
+        for k, line in enumerate(lines):
+            bare = line.replace("%%", "").strip(" \t\r>*+-")
+            under = lines[k + 1].strip(" \t\r>") if k + 1 < len(lines) else ""
+            if garden_like(bare) and (bare.startswith("#") or UNDERLINE.match(under)):
+                return body.count("\n", 0, start) + k
+    return None
+
+
 def cut(text):
     """(the part of a note the garden publishes, why it can't tell). The part is the note's frontmatter, the section
     under each Garden heading (to the next heading of the same level or above) and an Updates section; None when the
@@ -319,10 +335,27 @@ def cut(text):
         return None, ""
     m = FRONT_RE.match(text)
     head = m.group(0) if m else ""
-    body = text[len(head):]
+    whole = text[len(head):]
+    at = commented(whole)
+    if at is not None:
+        return None, "the Garden heading on line %d is inside an Obsidian comment (%%%%)" % (head.count("\n") + at + 1)
+    gone, body, at = visible.taken_out(whole), "", 0
+    for a, b in gone:
+        body += whole[at:a]
+        at = b
+    body += whole[at:]
     lines = body.split("\n")
+    starts = [0] + list(itertools.accumulate(len(l) + 1 for l in lines))
     out = Outline(lines)
-    line_no = lambda i: head.count("\n") + i + 1
+
+    def origin(at, past=False):
+        """Where in the note this place in `body` is: before a comment taken out right there, or past it."""
+        for a, b in gone:
+            if a > at or a == at and not past:
+                break
+            at += b - a
+        return at
+    line_no = lambda i: head.count("\n") + 1 + whole.count("\n", 0, origin(starts[i], True))
     if out.comment is not None:
         return None, "the Garden heading on line %d is inside an HTML comment" % line_no(out.comment)
     if out.odd is not None:
@@ -335,10 +368,9 @@ def cut(text):
     if not any(own and name == "garden" for _, _, name, own in out.marks):
         return None, ""
     hidden = [m.span() for m in COMMENT.finditer(body)]
-    starts = [0] + list(itertools.accumulate(len(l) + 1 for l in lines))
     known = {i for i, _, _, _ in out.marks}
     shown, lost = page_headings(body)
-    parts, covered = [], 0
+    parts, seen, covered = [], [], 0
     for k, (i, level, name, own) in enumerate(out.marks):
         if not own or name not in ("garden", "updates") or i < covered:
             continue                              # not ours, or already inside a section we took
@@ -354,6 +386,11 @@ def cut(text):
         if lost <= level:
             return None, "the page shows a heading Niwa can't find in the note, so where the %s section ends isn't certain" % (
                 name.capitalize())
-        parts.append("\n".join(lines[i + 1 if name == "garden" else i:end]).strip())
+        a, b = starts[i + 1 if name == "garden" else i], min(starts[end], len(body))
+        seen.append(body[a:b])
+        parts.append(whole[origin(a, name != "garden"):origin(b, True)].strip())
         covered = end
-    return head + "\n\n".join(p for p in parts if p) + "\n", ""
+    part = "\n\n".join(p for p in parts if p) + "\n"
+    if "%%" in whole and visible.without_comments(part).split() != " ".join(seen).split():
+        return None, "its Obsidian comments (%%) run into each other or into code, so what is in the Garden section isn't certain"
+    return head + part, ""

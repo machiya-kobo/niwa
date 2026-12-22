@@ -121,6 +121,7 @@ What it checks, in the whole file, front matter included:
 | `token` | error | a token or private key (Tailscale, GitHub, GitLab, OpenAI, Anthropic, Slack, AWS, Machiya's own, a JWT, a PEM private key) |
 | `tailnet-name` | error | a tailnet name (`*.ts.net`). The garden only warns: a blog post is public |
 | `denied-word` | error | a word from `NIWA_SCAN_DENY` |
+| `obsidian-comment` | error | an Obsidian comment (`%% like this %%`) in a Markdown file, outside code: the blog would show it |
 | `secret` | warning | a password or secret mentioned (`password:`, `api key=`) |
 | `email` | warning | an email address |
 | `local-name` | warning | a web address only your own network knows (`http://` and one word, or a name in `.local`, `.lan`, `.internal` or `.home.arpa`) |

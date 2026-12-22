@@ -31,6 +31,7 @@ from vaultkit import _str
 from vaultkit.front import FRONT_RE                                                  # noqa: F401
 from vaultkit.notes import (CONFIDENCE, LINK_RE, STAGE_MARK, STAGES, TYPES, Note, e,  # noqa: F401
                             first_paragraph, relative, safe_path, stage_of, type_of)
+from vaultkit.regions import outside_code
 from vaultkit.vault import CALLOUT_RE, EMBED_RE, IMAGE_EXT, MDIMG_RE, Vault         # noqa: F401
 
 # The landing page's intro while no Garden.md is published, on the web, gemini and gopher: NIWA_INTRO (plain text,
@@ -38,7 +39,16 @@ from vaultkit.vault import CALLOUT_RE, EMBED_RE, IMAGE_EXT, MDIMG_RE, Vault     
 DEFAULT_INTRO = "Notes, shared as they grow."
 INTRO = os.environ.get("NIWA_INTRO", "").strip() or DEFAULT_INTRO
 
+
+
+class Comments:
+    """The Obsidian comments of a note's body, in the shape of a pattern, for CHECKS. It is only for the body as it is
+    written: as_seen() has no code any more, and there every %% would be one."""
+    pattern, finditer = "%%", staticmethod(visible.comments)
+
+
 # Pre-publish scan
+COMMENTS = Comments()
 CHECKS = [
     ("error", "LAN or tailnet address", re.compile(
         r"\b(?:192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}"
@@ -50,6 +60,7 @@ CHECKS = [
         r"tskey-\w|gh[opsur]_\w{10}|github_pat_|glpat-[\w-]{10}|sk-[A-Za-z0-9]{20}|sk-(?:ant|proj|svcacct|admin|or)-[\w-]{10}"
         r"|xox[a-z]-|xapp-\d|-----BEGIN [A-Z ]*PRIVATE KEY|A[KS]IA[0-9A-Z]{16}|\bm(?:ht|hs|hr|ch|cd)_\w{16}"
         r"|\beyJ[\w-]{8,}\.eyJ[\w-]{8,}")),                          # the last two: Machiya's tokens, a JWT
+    ("error", "Obsidian comment, text that Obsidian hides", COMMENTS),
     ("warn", "password or secret mentioned", re.compile(r"(?i)\b(password|passwd|secret|api[_ ]?key)\s*[:=]")),
     ("warn", "tailnet name", re.compile(r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net\b", re.I)),
     ("warn", "address on a local network", re.compile(
@@ -67,6 +78,7 @@ RULES = {
     "MAC address": ("mac-address", "a MAC address"),
     "key fingerprint or key ID": ("key-id", "a key fingerprint or key ID"),
     "token or private key": ("token", "a token or private key"),
+    "Obsidian comment, text that Obsidian hides": ("obsidian-comment", "an Obsidian comment (%%): Obsidian hides this text"),
     "password or secret mentioned": ("secret", "a password or secret mentioned"),
     "tailnet name": ("tailnet-name", "a tailnet name"),
     "address on a local network": ("local-name", "a web address on a local network"),
@@ -93,13 +105,19 @@ def as_seen(text):
     return "\n".join(out)
 
 
-def scan_lines(text, deny=None):
+def scan_lines(text, deny=None, markdown=True):
     """The pre-publish scan over all of `text` (frontmatter included), as it is and as_seen(), by position: [(line,
     severity, rule, message)], sorted, one per rule and line. severity is CHECKS' ("error" or "warn"); nothing here
-    holds the matched text."""
+    holds the matched text. markdown: False for a text that isn't a note's (HTML, a file name), where %% is no comment."""
     found, bodies = set(), (text, as_seen(text))
+    front = FRONT_RE.match(text) if markdown and "%%" in text else None
+    above = front.group(0) if front else ""
     for severity, label, rx in list(CHECKS) + ([("error", DENY_LABEL, deny)] if deny else []):
         rule, message = RULES[label]
+        if rx is COMMENTS:
+            found |= {(above.count("\n") + m.string.count("\n", 0, m.start()) + 1, severity, rule, message)
+                      for m in (rx.finditer(text[len(above):]) if markdown else ())}
+            continue
         for body in bodies:
             for m in rx.finditer(body):
                 found.add((body.count("\n", 0, m.start()) + 1, severity, rule, message))
@@ -170,10 +188,10 @@ class Garden(Vault):
         """The vault images a note's page shows (an ![[embed]] or a Markdown image, resolved the way rendering resolves
         them): their paths, sorted."""
         text, shown = self.visible(note).markdown, set()
-        for m in EMBED_RE.finditer(text):
+        for m in outside_code(EMBED_RE, text):          # in code it is text, and shows no image
             if m.group(1).strip().lower().endswith(IMAGE_EXT):
                 shown.add(self.assets.get(os.path.basename(m.group(1).strip())))
-        for m in MDIMG_RE.finditer(text):
+        for m in outside_code(MDIMG_RE, text):
             if not re.match(r"https?://", m.group(2)):
                 shown.add(self.assets.get(os.path.basename(m.group(2).replace("%20", " "))))
         return sorted(shown - {None})
@@ -311,8 +329,10 @@ class Garden(Vault):
         """[(label, text, match)] of the checks [(label, pattern)] over what a note publishes; a description made from
         the body adds only what the body doesn't show already."""
         out, seen = [], set()
-        for text, repeats in self.scanned(note):
+        for k, (text, repeats) in enumerate(self.scanned(note)):
             for label, rx in checks:
+                if k and rx is COMMENTS:
+                    continue
                 out += [(label, text, m) for m in rx.finditer(text) if not (repeats and (label, m.group(0)) in seen)]
             seen = {(label, m.group(0)) for label, _, m in out}
         return out
@@ -325,7 +345,7 @@ class Garden(Vault):
                 text = images.words(rel, self.images.get(full)[0])
             except (images.BadImage, OSError):
                 continue
-            out += [(label, text, m, rel) for label, rx in checks for m in rx.finditer(text)]
+            out += [(label, text, m, rel) for label, rx in checks if rx is not COMMENTS for m in rx.finditer(text)]
         return out
 
     def errors(self, note):

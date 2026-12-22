@@ -510,7 +510,7 @@ def findings(post, deny=None, links=None):
     import garden
     out = [] if post.state == "live" else [
         (line, "error" if rule in check.PUBLIC_ERRORS else sev, rule, message, "")
-        for line, sev, rule, message in garden.scan_lines(post.text, deny)]
+        for line, sev, rule, message in garden.scan_lines(post.text, deny, not post.path.lower().endswith(".html"))]
     if not post.parsed and post.state != "live":
         out.insert(0, (1, "error", "front-matter", "front matter that doesn't parse", ""))
     if links is not None:

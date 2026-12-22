@@ -9,7 +9,7 @@ Each FILE is Markdown (.md, .markdown) or an old post's .html. For each one it p
 
 It checks the whole file, front matter included:
   - the garden's pre-publish scan (garden.CHECKS): LAN and tailnet addresses, MAC addresses, key fingerprints and key IDs,
-    tokens and private keys, tailnet names (errors); a password or secret mentioned, email addresses, web addresses on a
+    tokens and private keys, tailnet names, Obsidian comments in a Markdown file (errors); a password or secret mentioned, email addresses, web addresses on a
     local network (warnings); and
     every NIWA_SCAN_DENY word (errors). A tailnet name is a warning in the garden and an error here: a blog post is public.
   - its links (unless --no-network): each external http(s) link is fetched, HEAD then GET, the way the garden's link
@@ -38,10 +38,10 @@ def severity(garden_severity, rule):
     return "error" if garden_severity == "error" or rule in PUBLIC_ERRORS else "warning"
 
 
-def scan(text, deny):
+def scan(text, deny, markdown=True):
     import garden
     return [{"line": line, "severity": severity(sev, rule), "rule": rule, "message": message}
-            for line, sev, rule, message in garden.scan_lines(text, deny)]
+            for line, sev, rule, message in garden.scan_lines(text, deny, markdown)]
 
 
 def link_status(url):
@@ -177,7 +177,7 @@ def run(argv):
     results = check_links(texts.values(), wayback) if network else {}
     lines, failed = [], False
     for f in files:
-        found = scan(texts[f], deny) + (link_findings(texts[f], results) if network else [])
+        found = scan(texts[f], deny, not f.lower().endswith(".html")) + (link_findings(texts[f], results) if network else [])
         found.sort(key=lambda x: (x["line"], x["rule"]))
         failed = failed or any(x["severity"] == "error" for x in found)
         lines.append(json.dumps({"file": f, "findings": found}, ensure_ascii=False))

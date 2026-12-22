@@ -16,6 +16,8 @@ The second half of the security review: images, and what happens when something 
 - **An unused link definition stays off every channel** in a list or a quote too (`- [name]: address`). It still reached Gemini, Gopher, search and the feed.
 - **Promote warns about kramdown's commands** outside code, such as `{::comment}` and `{: .class}`: the garden shows them as text, and the blog would act on them.
 - **Promote also refuses** an image over 20 MB, two images whose names differ only by case, and a title too long for a file name.
+- **An Obsidian comment holds the note.** `%% like this %%`, on one line or many, used to show on the page and everywhere else, though Obsidian hides it. The scan now finds one in the part you publish (`obsidian-comment`, in `niwa check` too), and Promote refuses it. If you publish the note anyway, the comment stays off every channel. A `%%` in code or in a web address is text.
+- **Links and images in code stay as you wrote them** (`[[ like this ]]`), on every channel. An image named only in code isn't served.
 - **Linked From and Nearby** leave out a link inside a comment.
 - **Odd input gets an answer:** a JSON body that isn't an object gets a 400, and a malformed line in an events file is skipped. Both used to break the page.
 - **One bad note never stops the garden.** A note with a date that doesn't exist, a huge one or a file name that isn't UTF-8 is left out, or shown without its front matter, and the rest stays up. Your `/api/status` lists them under `skipped`.
