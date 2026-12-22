@@ -116,7 +116,7 @@ def build(note, garden, posts, deny=None):
         for p in shown:
             for k in keys(p):
                 live.setdefault(k.strip().lower(), "[[%s|%s]]" % (stem_of(p), p.title.strip()))
-    images, missing, named = {}, [], {}
+    images, missing, named, left = {}, [], {}, []
 
     def image(name, alt):
         base = os.path.basename(name.strip())
@@ -134,6 +134,8 @@ def build(note, garden, posts, deny=None):
                     if copy.size + sum(map(len, images.values())) > MAX_IMAGES:
                         raise Refused(409, "its images are over %d MB together: make them smaller first" % (MAX_IMAGES >> 20))
                     images[base] = copy.read()
+                    if copy.left:
+                        left.append((0, "warn", "dropped-picture", "%s also holds %s, which isn't copied" % (base, copy.left), ""))
             except images_mod.BadImage as err:
                 raise Refused(409, "Niwa can't take the hidden data out of %s: %s" % (base, err)) from None
         alt = re.sub(r"\s+", " ", (alt or "").replace("|", " ")).strip() or plain_words(base)
@@ -174,7 +176,7 @@ def build(note, garden, posts, deny=None):
     draft = Draft(title, path, text, sorted(images.items()))
     hidden = [(0, "error", *garden_mod.RULES[label], "") for _, label, rx in garden_mod.CHECKS if rx is garden_mod.COMMENTS
               and visible.comments(FRONT_RE.sub("", note.text, count=1))]     # published anyway, and still not copied
-    draft.found = sorted(scan(draft, deny) + copied(draft, seen.exact) + hidden, key=lambda f: (f[0] == 0, f[0]))
+    draft.found = sorted(scan(draft, deny) + copied(draft, seen.exact) + hidden + left, key=lambda f: (f[0] == 0, f[0]))
     return draft
 
 

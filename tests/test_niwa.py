@@ -6678,6 +6678,22 @@ class BlogPromoteTest(unittest.TestCase):
         with open(os.path.join(niwa.garden.root, "Notes", "told.png"), "rb") as f:
             self.assertEqual(f.read(), told + b"tail")
 
+    def test_promote_names_a_photo_whose_second_picture_isnt_copied(self):
+        part = lambda marker, body: b"\xff" + bytes([marker]) + struct.pack(">H", len(body) + 2) + body
+        photo = b"\xff\xd8" + part(0xDB, b"q" * 65) + part(0xC0, b"f" * 15) + part(0xDA, b"s" * 10) + b"data\xff\xd9"
+        gain = b"\xff\xd8" + part(0xE1, b"http://ns.adobe.com/xap/1.0/\0hdrgm:Version") + b"\xff\xd9"
+        self.image_note(("hdr & me.jpg", photo + gain), ("two.jpg", photo + b"\0\0" + photo), ("one.jpg", photo + b"a motion clip"))
+        for _ in range(2):                                                             # from the kept copy too
+            d = self.build("Notes/Photos")
+            self.assertEqual([f for f in d.found if f[2] == "dropped-picture"], [
+                (0, "warn", "dropped-picture", "hdr & me.jpg also holds an HDR gain map, which isn't copied", ""),
+                (0, "warn", "dropped-picture", "two.jpg also holds a second picture, which isn't copied", "")])
+        self.assertEqual([data for path, data in d.files[1:]], [photo] * 3)
+        status, body, _ = self.press("Notes/Photos")
+        self.assertEqual(status, 200)
+        self.assertIn("hdr &amp; me.jpg also holds an HDR gain map", body)
+        self.assertEqual(self.confirm("Notes/Photos")[0], 200)
+
     def test_an_image_too_big_two_of_one_name_and_a_title_too_long_refuse(self):
         self.image_note(("A.png", png(1)), ("a.png", png(2)))
         status, body, _ = self.press("Notes/Photos")

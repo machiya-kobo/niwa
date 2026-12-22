@@ -48,6 +48,8 @@ PNG_KEEP = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"sRG
 JPEG_KEEP = set(range(0xC0, 0xD0)) | {0xDB, 0xDC, 0xDD, 0xDE, 0xDF}
 FILLING = re.compile(rb"\xff+")
 SCAN_END = re.compile(rb"\xff[^\x00\xff\xd0-\xd7]")           # the next marker: not a stuffed 0xFF or a restart
+PICTURE = re.compile(rb"\xff\xd8\xff[\xdb\xe0-\xef]")         # how a JPEG picture starts
+GAIN_MAP = re.compile(rb"hdrgm|HDRGainMap|urn:iso:std:iso:ts:21496")
 WEBP_KEEP = {b"VP8 ", b"VP8L", b"VP8X", b"ALPH", b"ANIM", b"ANMF", b"ICCP"}
 SEP = "\x01"                          # between a namespace and a name, from expat: no XML file can hold this character
 DATA_IMAGE = re.compile(r"\s*data:image/(?:png|jpe?g|gif|webp)\s*;\s*base64\s*,(.*)\Z", re.I | re.S)
@@ -65,6 +67,7 @@ class Parts:
 
     def __init__(self, data):
         self.data, self.all, self.size = data, [], 0
+        self.left = ""                     # another whole picture that doesn't stay, in words (Promote says so)
 
     def keep(self, start, end):
         if self.all and type(self.all[-1]) is tuple and self.all[-1][1] == start:
@@ -213,6 +216,8 @@ def jpeg(data):
         at = end
     if not drawn:
         raise BadImage("it has no picture")
+    if PICTURE.search(data, at):           # a second JPEG after the first one's end
+        out.left = "an HDR gain map" if GAIN_MAP.search(data) else "a second picture"
     exif = b"Exif\0\0" + upright(turn) if turn else b""
     out.add(b"\xff\xd9")
     out.all.insert(0, b"\xff\xd8" + jfif + (b"\xff\xe1" + struct.pack(">H", len(exif) + 2) + exif if exif else b""))
@@ -498,10 +503,11 @@ def stamp(path):
 
 
 class Copy:
-    """A cleaned image, open: its size, its tag, and its bytes (read(), or pour() into a socket a little at a time)."""
+    """A cleaned image, open: its size, its tag, the picture left out of it (Parts.left), and its bytes (read(), or pour()
+    into a socket a little at a time)."""
 
-    def __init__(self, file, size, tag):
-        self.file, self.size, self.tag = file, size, tag
+    def __init__(self, file, size, tag, left=""):
+        self.file, self.size, self.tag, self.left = file, size, tag, left
 
     def __len__(self):
         return self.size
@@ -528,7 +534,7 @@ class Cleaned:
     def __init__(self, folder=None, room=ROOM):
         self.folder, self.room, self.size, self.made = folder, room, 0, 0
         self.ready = False
-        self.kept = OrderedDict()          # path -> (the file's stamp, the copy's file, its size, its tag)
+        self.kept = OrderedDict()          # path -> (the file's stamp, the copy's file, its size, its tag, Parts.left)
         self.said = {}                     # path -> (the file's stamp, (tag, why not), when to try again): look()'s answers
         self.lock, self.worker = threading.Lock(), ThreadPoolExecutor(1, "images")
 
@@ -544,11 +550,11 @@ class Cleaned:
             then, (_, why), again = self.said.get(path, (None, ("", ""), 0))
             if then == now and why and (not again or time.monotonic() < again):
                 raise BadImage(why)
-            then, file, size, tag = self.kept.get(path, (None, "", 0, ""))
+            then, file, size, tag, left = self.kept.get(path, (None, "", 0, "", ""))
             if then != now:
                 return None
             try:
-                copy = Copy(open(file, "rb"), size, tag)
+                copy = Copy(open(file, "rb"), size, tag, left)
             except OSError:                # somebody emptied the folder: made again
                 return None
             self.kept.move_to_end(path)
@@ -567,7 +573,7 @@ class Cleaned:
             if now[2] > MAX:
                 raise BadImage("it is over %d MB" % (MAX >> 20))
             new = parts(path, load(path, now[2]))
-            size, sha = sum(len(p) for p in new), hashlib.sha256()
+            size, sha, left = sum(len(p) for p in new), hashlib.sha256(), getattr(new, "left", "")
             try:
                 self.free(size)
                 self.made += 1
@@ -594,9 +600,9 @@ class Cleaned:
             if path in self.kept:          # the copy of an older state of the file
                 self.drop(path)
             if tag:
-                self.kept[path] = now, tmp, size, tag
+                self.kept[path] = now, tmp, size, tag, left
                 self.size += size
-                return Copy(open(tmp, "rb"), size, tag)
+                return Copy(open(tmp, "rb"), size, tag, left)
         if tmp:
             remove(tmp)
         return why
@@ -617,7 +623,7 @@ class Cleaned:
                 self.drop(path)
 
     def drop(self, path):
-        _, file, size, _ = self.kept.pop(path)
+        _, file, size, _, _ = self.kept.pop(path)
         self.size -= size
         remove(file)
 

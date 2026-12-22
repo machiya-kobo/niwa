@@ -16,6 +16,7 @@ The second half of the security review: images, and what happens when something 
 - **An unused link definition stays off every channel** in a list or a quote too (`- [name]: address`). It still reached Gemini, Gopher, search and the feed.
 - **Promote warns about kramdown's commands** outside code, such as `{::comment}` and `{: .class}`: the garden shows them as text, and the blog would act on them.
 - **Images take little memory.** Niwa cleans one at a time and keeps the copies on disk, in `niwa-images` next to `NIWA_DB`: up to 200 MB, made again when it starts. A container with 192 MB has room for the biggest image it accepts.
+- **Promote says when a photo holds a second picture** that it doesn't copy, such as the HDR gain map of a phone's photo.
 - **Promote also refuses** images over 20 MB together, two images whose names differ only by case, and a title too long for a file name.
 - **An Obsidian comment holds the note.** `%% like this %%`, on one line or many, used to show on the page and everywhere else, though Obsidian hides it. The scan now finds one in the part you publish (`obsidian-comment`, in `niwa check` too), and Promote refuses it. If you publish the note anyway, the comment stays off every channel. A `%%` in code or in a web address is text.
 - **Links and images in code stay as you wrote them** (`[[ like this ]]`), on every channel. An image named only in code isn't served.
