@@ -160,15 +160,13 @@ ul.checklist .how { display: block; margin-top: 2px; color: var(--menu-muted, va
 }
 @media (max-width: 760px) { .stat .n { font-size: var(--fs-xl); } }
 
-/* ---- banners (niwa.js: offline copy, install hint) and the installed app's back button ----------------------- */
+/* ---- banners (niwa.js: offline copy, install hint); the back button is machiya.css's ----------------------- */
 .banner { padding: 9px var(--sp-3); border-radius: var(--r-m); margin: 0 0 var(--sp-3); font-size: var(--fs-s); display: flex; gap: 10px; align-items: center; }
 .banner.offline { background: color-mix(in srgb, var(--orange) 18%, transparent); color: var(--orange); }
 .banner.hint { background: var(--hl); color: var(--fg2); }
 .banner > span { flex: 1; }
 .banner button { margin-left: auto; background: transparent; color: var(--muted); padding: 2px 6px; font-size: var(--fs-l); }
 @media (display-mode: standalone) { .banner.hint { display: none; } }
-.back { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; margin-left: -8px;
-  border-radius: var(--r-m); background: transparent; color: var(--fg); font-size: 26px; line-height: 1; padding: 0 0 3px; }
 /* The one-row header (machiya.css, from 1100px) fits a title of up to 14vw: the back button's 44px come off it, so the
    tools stay on the row in an installed app. */
 @media (min-width: 1100px) { .topbar > .back ~ .subtitle { max-width: calc(clamp(96px, 14vw, 320px) - 44px); } }

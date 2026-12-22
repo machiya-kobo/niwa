@@ -3921,14 +3921,16 @@ class PublicGardenTest(unittest.TestCase):
 
     def test_the_installed_iphone_header_keeps_the_back_button_beside_the_search_box(self):
         """The installed app's phone header hides everything in .topbar but the tools and niwa.js's back button (vaultkit
-        0.34.1; 0.34.0 hid the button too), which sits at the left of the box; niwa.css's .back never hides it."""
+        0.34.1; 0.34.0 hid the button too), which sits at the left of the box. Its look is machiya.css's (vaultkit 0.44.3), so
+        niwa.css has no .back rule of its own to hide it."""
         shared = os.path.join(os.path.dirname(__file__), "..", "app", "vaultkit", "ui", "machiya.css")
         with open(shared) as f:
             css = f.read()
         self.assertIn("header.top:has(> .searchrow) > .topbar > :not(.tools, .back),", css)
         self.assertIn("header.top:has(> .searchrow) > .topbar > .back { order: 0; flex: none; margin-bottom: 8px; }", css)
+        self.assertIn(".topbar > .back { display: inline-flex;", css)
         with open(os.path.join(os.path.dirname(__file__), "..", "app", "static", "niwa.css")) as f:
-            self.assertIn(".back { display: inline-flex;", f.read())
+            self.assertNotRegex(f.read(), r"(?m)^\s*\.back\s*\{")
 
     def test_a_live_link_keeps_its_original_with_an_archive_link_beside_it(self):
         want = ('<a href="https://live.example/y">the live page</a> <a class="arch" title="Archived copy from 2026-09-02" '

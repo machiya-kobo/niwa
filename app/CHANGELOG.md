@@ -3,6 +3,15 @@
 Niwa follows [SemVer](https://semver.org). Before 1.0, a new feature, a changed default or setting, or a changed API
 field is a minor bump, and a fix or wording change is a patch. Settings are listed in the README.
 
+## 0.26.3
+
+Small fixes on a phone. Nothing to set.
+
+- **Offline, the app leads to the garden.** The installed app opens on the Desk, which isn't kept on the device, so without a connection it showed "Offline" and no way on. That page has an Open the Garden button now. Niwa keeps the garden's page on the device ahead of time, also when you have never opened it, and Sign Out and Clear Offline Copies remove it like the others.
+- **Settings no longer zooms the page.** Its pickers and text fields are 16px on a touch screen: iOS zooms in on anything smaller.
+- **The Rooms menu has room for a finger.** Its rows are 44px high, Sign Out stands apart from Settings, and the menu scrolls when the screen is too low for it, as on a phone on its side.
+- vaultkit 0.44.2 → 0.44.3. After the update, an open page shows "New Version · Reload" once.
+
 ## 0.26.2
 
 Screenshots. Nothing to set.
