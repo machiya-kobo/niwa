@@ -63,6 +63,7 @@ from vaultkit import EditError  # noqa: E402
 from vaultkit import identity  # noqa: E402
 from vaultkit import read_secret  # noqa: E402
 from vaultkit import signin  # noqa: E402
+from vaultkit.notes import for_log  # noqa: E402
 from writer import Writer, WriteError  # noqa: E402
 
 VERSION = "0.26.0"
@@ -1537,7 +1538,7 @@ def main():
                          daemon=True).start()
     if garden.held:
         print("niwa: %d published note(s) held back by the scan until acknowledged on their page: %s" % (
-            len(garden.held), ", ".join(sorted(garden.held)[:10])), flush=True)
+            len(garden.held), ", ".join(map(for_log, sorted(garden.held)[:10]))), flush=True)
     smallweb.start(garden, None, DATA_DIR, SMALLWEB_HOST, BIND, GOPHER_PUBLIC_PORT)
     serve(PORT, "tailnet")
 

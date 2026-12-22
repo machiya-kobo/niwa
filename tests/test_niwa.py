@@ -2851,6 +2851,20 @@ class WriteTest(unittest.TestCase):
         self.assertEqual(niwa.state.unpublishing(), {})
         self.assertNotIn("still public", req("/")[1])
 
+    def test_a_file_name_stays_on_one_log_line(self):
+        rel, note = "Notes/Two\nniwa: lines.md", b"---\rtitle: Two\rpublish: true\r---\rcaf\xe9\r"
+        self.addCleanup(lambda: (self.upstream(rel, None), self.sync()))
+        self.upstream(rel, note)
+        self.sync()
+        self.assertEqual(req("/publish", {"rel": rel, "on": "0"})[0], 302)
+        self.upstream(rel, note.replace(b"publish: true\r", b"publish: true\rsummary: Theirs\r"))
+        with mock.patch.object(sys, "stdout", io.StringIO()) as out:
+            self.sync()
+            self.sync()
+        self.assertIn("niwa: unpublished Notes/Two\\nniwa: lines.md again", out.getvalue())
+        self.assertIn("(unpublish Two\\nniwa: lines again)", out.getvalue())
+        self.assertNotIn("\nniwa: lines", out.getvalue())
+
     def test_publishing_again_and_a_deleted_note_forget_the_unpublish(self):
         rel, note = "Notes/Twice.md", b"---\ntitle: Twice\npublish: true\n---\nx\n"
         self.upstream(rel, note)

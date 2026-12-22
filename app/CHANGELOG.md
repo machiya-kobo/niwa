@@ -24,7 +24,8 @@ The second half of the security review: images, and what happens when something 
 - **One bad note never stops the garden.** A note with a date that doesn't exist, a huge one or a file name that isn't UTF-8 is left out, or shown without its front matter, and the rest stays up. Your `/api/status` lists them under `skipped`.
 - **A cookie always needs your own page** (`NIWA_AUTH=nogon`). Every write that arrives with a sign-in cookie must come from Niwa's own pages, also when the cookie holds an app's session. While sign-in is down, only a browser gets in through the Tailscale login; a token gets a 503. A token that may only read gets a 403 when it saves settings.
 - **Publish works on a note with a quoted key** (`"publish": false`).
-- vaultkit 0.43.1 → 0.44.0.
+- vaultkit 0.43.1 → 0.44.1, for `markdown` 3.11 to 3.11.4.
+- **A file name stays on one log line,** whatever characters are in it.
 - **Git:** the push to the blog reads no `~/.gitconfig` or system git config, and the vault's first clone checks out a symlink as a plain file, as later pulls did.
 
 ## 0.25.1

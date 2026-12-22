@@ -14,6 +14,7 @@ import threading
 
 import noteedit
 from vaultkit import EditError, note_front, safe_path
+from vaultkit.notes import for_log
 
 GROWTH = ("seedling", "budding", "evergreen")
 CONFIDENCE = ("certain", "likely", "possible", "speculative")
@@ -66,8 +67,9 @@ class Writer:
         os.replace(tmp, path)
 
     def changed(self, summary):
-        """Queue the batch commit and make the garden re-read the notes now (the commit comes later)."""
-        self.sync.touch(summary)
+        """Queue the batch commit and make the garden re-read the notes now (the commit comes later). The sync logs
+        the summary, which names the note."""
+        self.sync.touch(for_log(summary))
         self.garden.revision = "%s+w%d" % (self.garden.revision.split("+w")[0], next(self.counter))
 
     def set_publish(self, rel, value, actor, agent, power=None, ack=""):
@@ -121,12 +123,12 @@ class Writer:
                 except EditError as err:
                     if err.message != was["why"]:
                         self.state.set_unpublishing(now, was["base"], was["at"], err.message)
-                        print("niwa: %s is still public: its Unpublish was undone upstream and can't be made again" % now,
+                        print("niwa: %s is still public: its Unpublish was undone upstream and can't be made again" % for_log(now),
                               flush=True)
                     continue
                 self.write_file(now, data)
                 self.state.set_unpublishing(now, was["base"], was["at"])
-                print("niwa: unpublished %s again: a change upstream had undone it" % now, flush=True)
+                print("niwa: unpublished %s again: a change upstream had undone it" % for_log(now), flush=True)
                 self.changed("unpublish %s again" % os.path.splitext(os.path.basename(now))[0])
 
     def moved(self, rel, base):

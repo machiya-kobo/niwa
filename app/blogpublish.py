@@ -31,6 +31,7 @@ import tempfile
 import threading
 
 import blog as blog_mod
+from vaultkit.notes import for_log
 
 # The only git verbs the write path runs. The first five build one commit from main's tree in a temporary index and
 # object directory; diff-tree only reads, comparing a Promote's new tree with main's before it is committed (add-only);
@@ -222,13 +223,13 @@ class Publisher:
                     sha = self.commit(work, head, [(path, mode, new)], "niwa: publish %s" % path)
                     result = self.push(work, sha)
                 except (blog_mod.BlogError, OSError, subprocess.SubprocessError) as err:
-                    print("niwa: blog: publish %s failed: %s" % (path, str(err)[:200]), flush=True)
+                    print("niwa: blog: publish %s failed: %s" % (for_log(path), str(err)[:200]), flush=True)
                     raise Refused(502, "the push to the blog failed: %s" % str(err)[:200]) from None
                 finally:
                     if work:
                         shutil.rmtree(work, ignore_errors=True)
                 if result == "ok":
-                    print("niwa: blog: published %s as %s on main" % (path, sha), flush=True)
+                    print("niwa: blog: published %s as %s on main" % (for_log(path), sha), flush=True)
                     self.blog.sync()            # the Blog tab shows it as ready at once
                     return sha
                 if not self.blog.sync():        # raced: fetch the new main and read the draft again
@@ -278,13 +279,13 @@ class Publisher:
                                       "niwa: new draft %s" % draft.path, add=True)
                     result = self.push(work, sha)
                 except (blog_mod.BlogError, OSError, subprocess.SubprocessError) as err:
-                    print("niwa: blog: promote to %s failed: %s" % (draft.path, str(err)[:200]), flush=True)
+                    print("niwa: blog: promote to %s failed: %s" % (for_log(draft.path), str(err)[:200]), flush=True)
                     raise Refused(502, "the push to the blog failed: %s" % str(err)[:200]) from None
                 finally:
                     if work:
                         shutil.rmtree(work, ignore_errors=True)
                 if result == "ok":
-                    print("niwa: blog: added %s as %s on main" % (", ".join(p for p, _ in draft.files), sha),
+                    print("niwa: blog: added %s as %s on main" % (", ".join(for_log(p) for p, _ in draft.files), sha),
                           flush=True)
                     self.blog.sync()            # the Blog tab and the note's page show the draft at once
                     return sha, draft
