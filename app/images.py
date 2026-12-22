@@ -11,27 +11,35 @@ An SVG is written again from its drawing: no metadata, comments, scripts, event 
 and the images inside it are cleaned too. words() is the text it still has, for the scan.
 
 A file it can't follow to its end raises BadImage: Niwa then copies or serves nothing. Anyone can ask for a published
-image, so the work grows only with the file's size, and there is a limit to that. Standard library only.
+image, so the work grows only with the file's size, there is a limit to that, and it takes little more memory than the
+file itself: a raster image is read once and copied stretch by stretch (Parts), an SVG is never a tree in memory, and the
+copies Niwa serves are on disk. Standard library only.
 """
 import base64
 import binascii
 import hashlib
+import io
+import mmap
 import os
 import re
+import shutil
 import struct
+import tempfile
 import threading
-import xml.etree.ElementTree as ET
+import time
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from xml.parsers import expat
 
 SVG, XLINK, XML = "http://www.w3.org/2000/svg", "http://www.w3.org/1999/xlink", "http://www.w3.org/XML/1998/namespace"
-ET.register_namespace("", SVG)
-ET.register_namespace("xlink", XLINK)
 
 MAX = 20 * 1024 * 1024               # bytes in an image
-MAX_SVG = 5 * 1024 * 1024            # an SVG's elements take many times the file's size in memory
-PARTS = 50000                        # chunks or segments in a PNG, JPEG or WebP: a real one has a few thousand at most
-ROOM = 64 * 1024 * 1024              # bytes of cleaned images Cleaned keeps
+MAX_SVG = 2 * 1024 * 1024
+PARTS = 50000                        # chunks, segments or frames in a raster image: a real one has a few thousand at most
+SVG_PARTS = 100000                   # tags and attributes in an SVG, counted by its "<" and "="
+DEEP = 1000                          # elements inside each other in an SVG
+ROOM = 200 * 1024 * 1024             # bytes of cleaned images Cleaned keeps on disk
+AGAIN = 60                           # seconds before Niwa tries again when it couldn't write a copy
 
 PNG_HEAD = b"\x89PNG\r\n\x1a\n"
 PNG_KEEP = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"iCCP", b"cICP", b"mDCV", b"cLLI",
@@ -41,6 +49,7 @@ JPEG_KEEP = set(range(0xC0, 0xD0)) | {0xDB, 0xDC, 0xDD, 0xDE, 0xDF}
 FILLING = re.compile(rb"\xff+")
 SCAN_END = re.compile(rb"\xff[^\x00\xff\xd0-\xd7]")           # the next marker: not a stuffed 0xFF or a restart
 WEBP_KEEP = {b"VP8 ", b"VP8L", b"VP8X", b"ALPH", b"ANIM", b"ANMF", b"ICCP"}
+SEP = "\x01"                          # between a namespace and a name, from expat: no XML file can hold this character
 DATA_IMAGE = re.compile(r"\s*data:image/(?:png|jpe?g|gif|webp)\s*;\s*base64\s*,(.*)\Z", re.I | re.S)
 # SVG attributes that are only numbers or ids the drawing needs: "10.1.2.3" in a path isn't an address
 SHAPES = {"d", "points", "transform", "gradientTransform", "patternTransform", "viewBox", "values", "keyTimes",
@@ -51,14 +60,42 @@ class BadImage(ValueError):
     """Niwa can't tell all of this file's parts apart; the message says why, for the page."""
 
 
+class Parts:
+    """What stays of a file: stretches of it, never copied, and bytes of Niwa's own, in order."""
+
+    def __init__(self, data):
+        self.data, self.all, self.size = data, [], 0
+
+    def keep(self, start, end):
+        if self.all and type(self.all[-1]) is tuple and self.all[-1][1] == start:
+            self.all[-1] = self.all[-1][0], end
+        else:
+            self.all.append((start, end))
+        self.size += end - start
+
+    def add(self, new):
+        self.all.append(new)
+        self.size += len(new)
+
+    def __iter__(self):
+        view = memoryview(self.data)
+        for p in self.all:
+            yield view[p[0]:p[1]] if type(p) is tuple else p
+
+
 def clean(name, data):
-    """The image's bytes with only its picture. What it is comes from its bytes, never from its name, except an SVG."""
+    """The image's bytes with only its picture."""
+    return b"".join(parts(name, data))
+
+
+def parts(name, data):
+    """The Parts of the image's bytes that are its picture. What it is comes from its bytes, never from its name, except an SVG."""
     if len(data) > MAX:
         raise BadImage("it is over %d MB" % (MAX >> 20))
     try:
-        if data.startswith(PNG_HEAD):
+        if data[:8] == PNG_HEAD:
             return png(data)
-        if data.startswith(b"\xff\xd8"):
+        if data[:2] == b"\xff\xd8":
             return jpeg(data)
         if data[:6] in (b"GIF87a", b"GIF89a"):
             return gif(data)
@@ -77,10 +114,15 @@ def few(parts):
 
 
 def take(data, at, n):
-    """n bytes at `at`, all of them."""
-    if n < 0 or at + n > len(data):
+    """n bytes at `at`, all of them. For a few bytes: whole() doesn't copy."""
+    return data[at:whole(data, at, n)]
+
+
+def whole(data, at, n):
+    """Where the n bytes at `at` end, once they are all there."""
+    if at + n > len(data):
         raise BadImage("it is cut short or damaged")
-    return data[at:at + n]
+    return at + n
 
 
 # -- which way up ------------------------------------------------------------------------------------------------------
@@ -108,65 +150,73 @@ def upright(value):
 # -- the formats -------------------------------------------------------------------------------------------------------
 
 def png(data):
-    out, at, seen, parts = [PNG_HEAD], 8, set(), 0
+    out, at, seen, count = Parts(data), 8, set(), 0
+    out.keep(0, 8)
     while b"IEND" not in seen:
         size, = struct.unpack(">I", take(data, at, 4))
-        kind, whole = take(data, at + 4, 4), take(data, at, size + 12)
+        kind, end = take(data, at + 4, 4), whole(data, at, size + 12)
         if not seen and kind != b"IHDR":
             raise BadImage("it is cut short or damaged")
-        if kind == b"eXIf" and turned(whole[8:-4]) and kind not in seen:
-            body = kind + upright(turned(whole[8:-4]))
-            out.append(struct.pack(">I", len(body) - 4) + body + struct.pack(">I", binascii.crc32(body)))
+        turn = turned(data[at + 8:min(end - 4, at + 65536)]) if kind == b"eXIf" and kind not in seen else 0
+        if turn:
+            body = kind + upright(turn)
+            out.add(struct.pack(">I", len(body) - 4) + body + struct.pack(">I", binascii.crc32(body)))
         elif kind in PNG_KEEP:
-            out.append(whole)
+            out.keep(at, end)
         elif not kind[0] & 0x20:           # a capital first letter: the picture can't be drawn without it
             raise BadImage("it has a part Niwa doesn't know")
         seen.add(kind)
-        at += size + 12
-        parts += 1
-        few(parts)
+        at = end
+        count += 1
+        few(count)
     if b"IDAT" not in seen:
         raise BadImage("it has no picture")
-    return b"".join(out)
+    return out
 
 
 def jpeg(data):
-    head, out, at, turn, drawn, parts = [], [], 2, None, False, 0
+    jfif, out, at, turn, drawn, count = b"", Parts(data), 2, None, False, 0
     while True:
         fill = FILLING.match(data, at)     # any number of 0xFF may come before a marker
         if not fill:
             raise BadImage("it is cut short or damaged")
         marker, at = data[fill.end()], fill.end() + 1
-        parts += 1
-        few(parts)
+        count += 1
+        few(count)
         if marker == 0xD9:
             break
         size, = struct.unpack(">H", take(data, at, 2))
-        body = take(data, at + 2, size - 2)
-        whole = b"\xff" + bytes([marker]) + data[at:at + size]
-        at += size
+        if size < 2:
+            raise BadImage("it is cut short or damaged")
+        end = whole(data, at, size)
+        body = data[at + 2:end]
         if marker in JPEG_KEEP:
-            out.append(whole)
+            out.keep(at - 2, end)
         elif marker == 0xDA:               # a scan: its header, then its data up to the next marker
-            m = SCAN_END.search(data, at)
+            m = SCAN_END.search(data, end)
             if not m:
                 raise BadImage("it is cut short or damaged")
-            out.append(whole + data[at:m.start()].rstrip(b"\xff"))                  # 0xFF before a marker is filling
-            at, drawn = m.start(), True
-        elif marker == 0xE0 and body.startswith(b"JFIF\0") and len(body) >= 14 and not head:
-            head.append(b"\xff\xe0\x00\x10" + body[:12] + b"\0\0")                 # its density, not its thumbnail
+            stop = m.start()
+            while stop > end and data[stop - 1] == 0xFF:                            # 0xFF before a marker is filling
+                block = data[max(end, stop - 65536):stop]
+                stop -= len(block) - len(block.rstrip(b"\xff"))
+            out.keep(at - 2, stop)
+            end, drawn = m.start(), True
+        elif marker == 0xE0 and body.startswith(b"JFIF\0") and len(body) >= 14 and not jfif:
+            jfif = b"\xff\xe0\x00\x10" + body[:12] + b"\0\0"                       # its density, not its thumbnail
         elif marker == 0xE1 and body.startswith(b"Exif\0") and turn is None:
             turn = turned(body[6:])
         elif marker == 0xE2 and body.startswith(b"ICC_PROFILE\0") or marker == 0xEE and body.startswith(b"Adobe"):
-            out.append(whole)              # the color profile, and how Adobe's programs store the colors
+            out.keep(at - 2, end)          # the color profile, and how Adobe's programs store the colors
         elif not 0xE0 <= marker <= 0xEF and marker != 0xFE:
             raise BadImage("it has a part Niwa doesn't know")
+        at = end
     if not drawn:
         raise BadImage("it has no picture")
-    if turn:
-        body = b"Exif\0\0" + upright(turn)
-        head.append(b"\xff\xe1" + struct.pack(">H", len(body) + 2) + body)
-    return b"\xff\xd8" + b"".join(head + out) + b"\xff\xd9"
+    exif = b"Exif\0\0" + upright(turn) if turn else b""
+    out.add(b"\xff\xd9")
+    out.all.insert(0, b"\xff\xd8" + jfif + (b"\xff\xe1" + struct.pack(">H", len(exif) + 2) + exif if exif else b""))
+    return out
 
 
 def gif(data):
@@ -175,73 +225,89 @@ def gif(data):
 
     def blocks(at):
         """The end of the sub-blocks that start at `at`."""
-        while take(data, at, 1) != b"\0":
-            at += 1 + len(take(data, at + 1, data[at]))
+        while data[at]:
+            at += 1 + data[at]
         return at + 1
 
-    at = 13 + table(take(data, 0, 13)[10])
-    out, control, drawn = [take(data, 0, at)], b"", False
-    while take(data, at, 1) != b";":
+    at = whole(data, 0, 13 + table(take(data, 0, 13)[10]))
+    out, control, frames = Parts(data), None, 0
+    out.keep(0, at)
+    while data[at] != 0x3B:
         start = at
         if data[at] == 0x2C:               # a frame, with the control block before it
             at = blocks(at + 10 + table(take(data, at, 10)[9]) + 1)
-            out += [control, data[start:at]]
-            control, drawn = b"", True
+            if control:
+                out.keep(*control)
+            out.keep(start, at)
+            control, frames = None, frames + 1
+            few(frames)
         elif data[at] == 0x21:
-            label = take(data, at, 2)[1]
+            label = data[at + 1]
             at = blocks(at + 2)
             if label == 0xF9:
-                control = data[start:at]
+                control = start, at
             elif label == 0xFF and data[start + 3:start + 14] in (b"NETSCAPE2.0", b"ANIMEXTS1.0"):
                 loop = take(data, start + 14, 5)
                 if loop[:2] == b"\x03\x01":                    # how often it repeats, and nothing after that
-                    out.append(data[start:start + 14] + loop[:4] + b"\0")
+                    out.add(data[start:start + 14] + loop[:4] + b"\0")
             elif label == 0x01:
-                control = b""              # a text block, which browsers don't draw, and the control block before it
+                control = None             # a text block, which browsers don't draw, and the control block before it
         else:
             raise BadImage("it is cut short or damaged")
-    if not drawn:
+        few(len(out.all))
+    if not frames:
         raise BadImage("it has no picture")
-    return b"".join(out) + b";"
-
-
-def riff(data, at, end):
-    """The chunks from `at` to `end`: [(name, bytes)]."""
-    out = []
-    while at < end:
-        size, = struct.unpack("<I", take(data, at + 4, 4))
-        out.append((data[at:at + 4], take(data, at + 8, size)))
-        at += 8 + size + (size & 1)
-        few(len(out))
+    out.add(b";")
     return out
 
 
-def chunk(kind, body):
-    return kind + struct.pack("<I", len(body)) + body + b"\0" * (len(body) & 1)
+def riff(data, at, end, count):
+    """The chunks from `at` to `end`: [(name, where its bytes start, and end)]. count: [how many the file has so far]."""
+    out = []
+    while at < end:
+        size, = struct.unpack("<I", take(data, at + 4, 4))
+        out.append((data[at:at + 4], at + 8, whole(data, at + 8, size)))
+        at += 8 + size + (size & 1)
+        count[0] += 1
+        few(count[0])
+    return out
 
 
 def webp(data):
-    end = 8 + struct.unpack("<I", take(data, 4, 4))[0]
-    take(data, 0, end)
-    parts = riff(data, 12, end)
-    exif = next((body for kind, body in parts if kind == b"EXIF"), b"")
-    turn, out, drawn = turned(exif[6:] if exif.startswith(b"Exif\0") else exif), [], False
-    for kind, body in parts:
+    def keep(start, end):
+        """A chunk as it is, but for the byte that fills an odd one up."""
+        out.keep(start - 8, end)
+        if (end - start) & 1:
+            out.add(b"\0")
+
+    end, count = 8 + struct.unpack("<I", take(data, 4, 4))[0], [0]
+    whole(data, 0, end)
+    chunks, out, drawn = riff(data, 12, end, count), Parts(data), False
+    exif = next((data[a:min(b, a + 65536)] for kind, a, b in chunks if kind == b"EXIF"), b"")
+    turn = turned(exif[6:] if exif.startswith(b"Exif\0") else exif)
+    for kind, a, b in chunks:
         if kind not in WEBP_KEEP:
             continue
         if kind == b"VP8X":                # its flags say which other chunks there are: XMP is gone, EXIF nearly always
-            body = bytes([take(body, 0, 10)[0] & ~0x0C | (0x08 if turn else 0)]) + body[1:10]
+            head = take(data, a, 10) if b - a >= 10 else take(b"", 0, 10)
+            out.add(kind + struct.pack("<I", 10) + bytes([head[0] & ~0x0C | (0x08 if turn else 0)]) + head[1:])
         elif kind == b"ANMF":              # a frame: 16 bytes, then chunks of its own
-            body = take(body, 0, 16) + b"".join(chunk(k, b) for k, b in riff(body, 16, len(body))
-                                                if k in (b"ALPH", b"VP8 ", b"VP8L"))
+            whole(data, a, 16)
+            inner = [(x, y) for k, x, y in riff(data, a + 16, b, count) if k in (b"ALPH", b"VP8 ", b"VP8L")]
+            out.add(kind + struct.pack("<I", 16 + sum(8 + y - x + ((y - x) & 1) for x, y in inner)))
+            out.keep(a, a + 16)
+            for x, y in inner:
+                keep(x, y)
+        else:
+            keep(a, b)
         drawn = drawn or kind in (b"VP8 ", b"VP8L", b"ANMF")
-        out.append(chunk(kind, body))
     if not drawn:
         raise BadImage("it has no picture")
-    if turn and parts[0][0] == b"VP8X":
-        out.append(chunk(b"EXIF", upright(turn)))
-    body = b"WEBP" + b"".join(out)
-    return b"RIFF" + struct.pack("<I", len(body)) + body
+    if turn and chunks[0][0] == b"VP8X":
+        body = upright(turn)
+        out.add(b"EXIF" + struct.pack("<I", len(body)) + body)
+    out.all.insert(0, b"RIFF" + struct.pack("<I", out.size + 4) + b"WEBP")
+    return out
 
 
 # -- SVG ---------------------------------------------------------------------------------------------------------------
@@ -249,73 +315,123 @@ def webp(data):
 def svg(data):
     if len(data) > MAX_SVG:
         raise BadImage("it is over %d MB, too much for an SVG" % (MAX_SVG >> 20))
-
-    def doctype(name, system, public, subset):
-        if subset:                         # entities: text the file only makes up when it is read
-            raise BadImage("its DOCTYPE defines entities: save it as a plain SVG")
-    parser = expat.ParserCreate()
-    parser.StartDoctypeDeclHandler = doctype
+    data = data[:]                         # expat wants bytes
+    if data.count(b"<") + data.count(b"=") > SVG_PARTS:           # before expat makes a list of an element's attributes
+        raise BadImage("it has too many parts")
     try:
-        parser.Parse(data, True)
-        root = ET.fromstring(data)
-        if root.tag != "{%s}svg" % SVG:
-            raise BadImage("it isn't an SVG drawing")
-        drawing(root)
-        root.tail = None
-        return ET.tostring(root, encoding="unicode").encode("utf-8") + b"\n"
-    except (expat.ExpatError, ET.ParseError, LookupError, ValueError, RecursionError) as err:
+        return [Drawing().read(data)]
+    except (expat.ExpatError, LookupError, ValueError) as err:
         raise err if isinstance(err, BadImage) else BadImage("its XML can't be read") from None
 
 
-def drawing(el):
-    """Leaves only the drawing in this element and those under it: SVG's own elements and attributes."""
-    for key in list(el.attrib):
-        space, _, local = key[1:].partition("}") if key.startswith("{") else ("", "", key)
-        value = el.attrib[key]
-        if local == "href" and space in ("", XLINK):
-            value = reference(el, value)
-            if value is not None:
-                el.set(key, value)
-                continue
-        elif space in ("", XML) and local != "content" and not local.lower().startswith(("on", "data-")):
-            if "data:image" in value.lower():
-                raise BadImage("it has an image inside a style")
-            continue
-        del el.attrib[key]                 # `content` is where draw.io keeps the file it was drawn from
-    kept, texts = [], [[el.text]]          # the element's own text, then what follows each child that stays
-    for child in list(el):
-        space, _, local = child.tag[1:].partition("}")
-        if child.tag.startswith("{" + SVG) and local == "foreignObject":
+TEXT = str.maketrans({"&": "&amp;", "<": "&lt;", ">": "&gt;", "\r": "&#13;"})
+VALUE = str.maketrans({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "\r": "&#13;", "\n": "&#10;", "\t": "&#9;"})
+
+
+class Drawing:
+    """Writes an SVG again as expat reads it, with only the drawing: SVG's own elements and attributes. Nothing but the
+    text written so far is kept, and the names of the open elements."""
+
+    def __init__(self):
+        self.out, self.open, self.skip, self.run = io.StringIO(), [], 0, []
+        self.bare = False                  # has the element just opened nothing in it yet?
+        self.links = False                 # is there an xlink:href?
+
+    def read(self, data):
+        p = expat.ParserCreate(namespace_separator=SEP)
+        p.buffer_text = p.ordered_attributes = True
+        p.StartDoctypeDeclHandler, p.SkippedEntityHandler = self.doctype, self.unknown
+        p.StartElementHandler, p.EndElementHandler, p.CharacterDataHandler = self.start, self.end, self.text
+        p.Parse(data, True)
+        spaces = ' xmlns="%s"' % SVG + (' xmlns:xlink="%s"' % XLINK if self.links else "")
+        return ("<svg" + spaces + self.out.getvalue() + "\n").encode("utf-8")
+
+    def doctype(self, name, system, public, subset):
+        if subset:                         # entities: text the file only makes up when it is read
+            raise BadImage("its DOCTYPE defines entities: save it as a plain SVG")
+
+    def unknown(self, name, parameter):
+        raise BadImage("its XML can't be read")
+
+    def start(self, name, attrs):
+        if self.skip:
+            self.skip += 1
+            return
+        space, _, local = name.rpartition(SEP)
+        if not self.open and (space, local) != (SVG, "svg"):
+            raise BadImage("it isn't an SVG drawing")
+        if space == SVG and local == "foreignObject":
             raise BadImage("it has HTML inside (foreignObject): save it with its text as SVG text")
-        if child.tag.startswith("{%s}" % SVG) and local not in ("metadata", "script"):
-            drawing(child)
-            kept.append(child)
-            texts.append([child.tail])
-        else:
-            texts[-1].append(child.tail)   # what comes after an element that goes stays
-    el[:] = kept
-    el.text = "".join(t for t in texts[0] if t)
-    for child, after in zip(kept, texts[1:]):
-        child.tail = "".join(t for t in after if t)
-    if "data:image" in (el.text or "").lower():
-        raise BadImage("it has an image inside a style")
+        if space != SVG or local in ("metadata", "script"):
+            self.skip = 1                  # what comes after it stays
+            return
+        if len(self.open) == DEEP or ":" in local:
+            raise BadImage("its XML can't be read" if ":" in local else "it has too many parts")
+        self.flush()
+        if self.bare:
+            self.out.write(">")
+        if self.open:
+            self.out.write("<" + local)    # the first one's name and namespaces are read()'s
+        for key, value in zip(attrs[::2], attrs[1::2]):
+            self.attribute(local, key, value)
+        self.open.append(local)
+        self.bare = True
+
+    def attribute(self, element, key, value):
+        space, _, local = key.rpartition(SEP)
+        if ":" in local:
+            raise BadImage("its XML can't be read")
+        if local == "href" and space in ("", XLINK):
+            value = reference(element, value)
+            if value is None:
+                return
+        elif space not in ("", XML) or local == "content" or local.lower().startswith(("on", "data-")):
+            return                         # `content` is where draw.io keeps the file it was drawn from
+        elif "data:image" in value.lower():
+            raise BadImage("it has an image inside a style")
+        self.links = self.links or space == XLINK
+        self.out.write(' %s%s="' % ({XLINK: "xlink:", XML: "xml:"}.get(space, ""), local))
+        self.out.write(value.translate(VALUE))
+        self.out.write('"')
+
+    def text(self, text):
+        if self.open and not self.skip:
+            self.run.append(text)
+
+    def flush(self):
+        """Writes the text since the last tag that stays, in one piece: what went from its middle can't split a word."""
+        text, self.run = "".join(self.run), []
+        if "data:image" in text.lower():
+            raise BadImage("it has an image inside a style")
+        if text:
+            self.out.write((">" if self.bare else "") + text.translate(TEXT))
+            self.bare = False
+
+    def end(self, name):
+        if self.skip:
+            self.skip -= 1
+            return
+        self.flush()
+        local = self.open.pop()
+        self.out.write(" />" if self.bare else "</%s>" % local)
+        self.bare = False
 
 
-def reference(el, value):
+def reference(element, value):
     """An href to keep, or None: a part of this drawing, a link's address, or an image inside the file, cleaned. A
     drawing shown as an image never loads another file, so the path of one would only tell where it was made."""
     if value.strip().startswith("#"):
         return value
-    if value.strip().lower().startswith("data:"):
+    if value.lstrip()[:5].lower() == "data:":
         m = DATA_IMAGE.match(value)
         if not m:
             raise BadImage("it has a file inside that isn't a PNG, JPEG, GIF or WebP image")
         try:
-            inner = clean("", base64.b64decode(re.sub(r"\s+", "", m.group(1)), validate=True))
+            inner = clean("", base64.b64decode("".join(m.group(1).split()), validate=True))
         except binascii.Error:
             raise BadImage("an image inside it can't be read") from None
         return value[:m.start(1)] + base64.b64encode(inner).decode("ascii")
-    if el.tag == "{%s}a" % SVG and re.match(r"\s*(?:https?://|mailto:)", value, re.I):
+    if element == "a" and re.match(r"\s*(?:https?://|mailto:)", value, re.I):
         return value
     return None
 
@@ -325,76 +441,205 @@ def words(name, data):
     pieces, in one. "" for other images."""
     if data[:4] in (b"\x89PNG", b"RIFF", b"GIF8") or data[:2] == b"\xff\xd8" or not name.lower().endswith(".svg"):
         return ""
-    out = []
-    for el in ET.fromstring(data).iter():
-        out += [el.text, el.tail]
-        out += [v for k, v in el.attrib.items() if k not in SHAPES and not v.strip().lower().startswith("data:")]
-        if el.tag == "{%s}text" % SVG and len(el):
-            out.append(re.sub(r"\s*\n\s*", "", "".join(el.itertext())))
-    return "\n".join(t.strip() for t in out if t and t.strip())
+    out, run, drawn, depth, pieces = [], [], [], 0, 0
+
+    def flush():
+        text = "".join(run)
+        run.clear()
+        if text.strip():
+            out.append(text.strip())
+        if depth:
+            drawn.append(text)
+
+    def start(element, attrs):
+        nonlocal depth, pieces
+        flush()
+        out.extend(v.strip() for k, v in zip(attrs[::2], attrs[1::2])
+                   if k not in SHAPES and not k.startswith("xmlns") and v.strip() and v.lstrip()[:5].lower() != "data:")
+        pieces += bool(depth)
+        depth += bool(depth) or element == "text"
+
+    def end(element):
+        nonlocal depth, pieces
+        flush()
+        depth -= bool(depth)
+        if drawn and not depth:
+            if pieces:
+                out.append("".join(line.strip() for line in "".join(drawn).split("\n")))
+            drawn.clear()
+            pieces = 0
+    p = expat.ParserCreate()
+    p.buffer_text = p.ordered_attributes = True
+    p.StartElementHandler, p.EndElementHandler, p.CharacterDataHandler = start, end, run.append
+    p.Parse(data, True)
+    return "\n".join(t for t in out if t)
 
 
 # -- the copies Niwa serves --------------------------------------------------------------------------------------------
 
-class Cleaned:
-    """Vault images as every listener serves them: clean()'s copy, made once per content and kept up to ROOM bytes, the
-    longest unused going first. A refusal is kept too, so asking again costs no more than reading the file. One image is
-    cleaned at a time, whoever asks. The vault's file is only read."""
+def load(path, size):
+    """The file's bytes in a mapping of their own, which goes back to the system when nothing uses it any more. Python's
+    allocator would keep that much for the thread, and a few threads of it fill a small container."""
+    if not size:
+        return b""
+    data, at = mmap.mmap(-1, size, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS), 0
+    with open(path, "rb", buffering=0) as f:
+        with memoryview(data) as view:
+            while at < size and (n := f.readinto(view[at:])):
+                at += n
+    if at < size:
+        raise OSError("%s changed while it was read" % os.path.basename(path))
+    return data
 
-    def __init__(self, room=ROOM):
-        self.room, self.size = room, 0
-        self.kept = OrderedDict()          # (is it an SVG, the file's SHA-256) -> (cleaned bytes, tag, why not)
-        self.said = {}                     # path -> (the file's times and size, (tag, why not)): look()'s answers
-        self.lock, self.work = threading.Lock(), threading.Lock()
+
+def stamp(path):
+    st = os.stat(path)
+    return st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino
+
+
+class Copy:
+    """A cleaned image, open: its size, its tag, and its bytes (read(), or pour() into a socket a little at a time)."""
+
+    def __init__(self, file, size, tag):
+        self.file, self.size, self.tag = file, size, tag
+
+    def __len__(self):
+        return self.size
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.file.close()
+
+    def read(self):
+        return self.file.read()
+
+    def pour(self, out):
+        shutil.copyfileobj(self.file, out, 65536)
+
+
+class Cleaned:
+    """Vault images as every listener serves them: clean()'s copy, made once for each state of the file and kept in
+    `folder` (emptied of them when Niwa starts) up to ROOM bytes, the longest unused going first. A refusal is kept too,
+    so asking again costs nothing. One thread reads and cleans, an image at a time, whoever asks, and the others wait
+    without holding any of it. The vault's file is only read."""
+
+    def __init__(self, folder=None, room=ROOM):
+        self.folder, self.room, self.size, self.made = folder, room, 0, 0
+        self.ready = False
+        self.kept = OrderedDict()          # path -> (the file's stamp, the copy's file, its size, its tag)
+        self.said = {}                     # path -> (the file's stamp, (tag, why not), when to try again): look()'s answers
+        self.lock, self.worker = threading.Lock(), ThreadPoolExecutor(1, "images")
 
     def get(self, path):
-        """(the cleaned bytes, their tag). BadImage when it can't be cleaned, OSError when it can't be read."""
-        with open(path, "rb") as f:
-            data = f.read(MAX + 1)
-        key = (path.lower().endswith(".svg"), hashlib.sha256(data).digest())
-        got = self.find(key)
-        if got is None:
-            with self.work:
-                got = self.find(key) or self.keep(key, path, data)     # another thread may have just made it
-        if got[2]:
-            raise BadImage(got[2])
-        return got[0], got[1]
+        """The Copy, for a `with`. BadImage when it can't be cleaned, OSError when it can't be read."""
+        copy = self.find(path, stamp(path)) or self.worker.submit(self.make, path).result()
+        if isinstance(copy, str):
+            raise BadImage(copy)
+        return copy
 
-    def find(self, key):
+    def find(self, path, now):
         with self.lock:
-            if key in self.kept:
-                self.kept.move_to_end(key)
-            return self.kept.get(key)
+            then, (_, why), again = self.said.get(path, (None, ("", ""), 0))
+            if then == now and why and (not again or time.monotonic() < again):
+                raise BadImage(why)
+            then, file, size, tag = self.kept.get(path, (None, "", 0, ""))
+            if then != now:
+                return None
+            try:
+                copy = Copy(open(file, "rb"), size, tag)
+            except OSError:                # somebody emptied the folder: made again
+                return None
+            self.kept.move_to_end(path)
+            return copy
 
-    def keep(self, key, path, data):
+    def make(self, path):
+        """The Copy, or why there is none. Only the worker's thread runs this."""
+        now, tag, why, again, tmp = stamp(path), "", "", 0, ""
         try:
-            new = clean(path, data)
-            got = (new, hashlib.sha256(new).hexdigest()[:12], "")
+            copy = self.find(path, now)    # made while this one waited
+            if copy:
+                return copy
         except BadImage as err:
-            got = (b"", "", str(err))
+            return str(err)
+        try:
+            if now[2] > MAX:
+                raise BadImage("it is over %d MB" % (MAX >> 20))
+            new = parts(path, load(path, now[2]))
+            size, sha = sum(len(p) for p in new), hashlib.sha256()
+            try:
+                self.free(size)
+                self.made += 1
+                tmp = os.path.join(self.folder, str(self.made))
+                with open(tmp, "xb") as f:
+                    for p in new:
+                        f.write(p)
+                        sha.update(p)
+                tag = sha.hexdigest()[:12]
+            except OSError:
+                again = time.monotonic() + AGAIN
+                raise BadImage("Niwa can't write its copy") from None
+        except BadImage as err:
+            why = str(err)
+        except OSError:
+            raise
+        except Exception as err:           # a mistake of Niwa's own: remembered too, or every request would repeat it
+            print("niwa: cleaning an image failed: %s" % type(err).__name__, flush=True)
+            why = "Niwa can't read it"
         with self.lock:
-            self.kept[key] = got
-            self.size += len(got[0]) + 500                             # 500: the entry itself, a refusal's too
-            while self.size > self.room and len(self.kept) > 1:
-                self.size -= len(self.kept.popitem(last=False)[1][0]) + 500
-        return got
+            if len(self.said) > 5000:
+                self.said.clear()
+            self.said[path] = now, (tag, why), again
+            if path in self.kept:          # the copy of an older state of the file
+                self.drop(path)
+            if tag:
+                self.kept[path] = now, tmp, size, tag
+                self.size += size
+                return Copy(open(tmp, "rb"), size, tag)
+        if tmp:
+            remove(tmp)
+        return why
+
+    def free(self, size):
+        """Makes room for a copy: the folder, the first time, and then the oldest copies out."""
+        if not self.ready:
+            self.folder = self.folder or tempfile.mkdtemp(prefix="niwa-images-")
+            os.makedirs(self.folder, mode=0o700, exist_ok=True)
+            for name in os.listdir(self.folder):
+                if name.isdigit():         # what the last run left; anything else isn't Niwa's
+                    remove(os.path.join(self.folder, name))
+            self.ready = True
+        with self.lock:
+            for path in list(self.kept):
+                if self.size + size <= self.room:
+                    break
+                self.drop(path)
+
+    def drop(self, path):
+        _, file, size, _ = self.kept.pop(path)
+        self.size -= size
+        remove(file)
 
     def look(self, path):
         """(tag, "") for an image that can be served, ("", why) for one that can't, for a page that shows it. The tag
         goes into its address, so a browser or a proxy never shows an older copy; the file is read again only when its
         times or its size changed."""
         try:
-            st = os.stat(path)
-            now = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
-            then, answer = self.said.get(path, (None, None))
-            if then != now:
-                try:
-                    answer = (self.get(path)[1], "")
-                except BadImage as err:
-                    answer = ("", str(err))
-                if len(self.said) > 5000:
-                    self.said.clear()
-                self.said[path] = (now, answer)
-            return answer
+            now = stamp(path)
+            then, answer, again = self.said.get(path, (None, None, 0))
+            if then == now and not again:
+                return answer
+            with self.get(path) as copy:
+                return copy.tag, ""
+        except BadImage as err:
+            return "", str(err)
         except OSError:
             return "", "the file can't be read"
+
+
+def remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass

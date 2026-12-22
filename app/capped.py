@@ -11,6 +11,7 @@ import threading
 class Capped:
     max_connections = 64
     lifetime = 60           # seconds a connection may stay open, whatever it sends
+    unsent = 64 << 10       # bytes the system holds for a slow reader (it doubles this): on its own it takes megabytes for each
 
     def __init__(self, *args, **kwargs):
         self._slots = threading.BoundedSemaphore(self.max_connections)
@@ -30,6 +31,10 @@ class Capped:
         timer = threading.Timer(self.lifetime, self._expire, (request,))
         timer.daemon = True
         timer.start()
+        try:
+            request.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, self.unsent)
+        except (OSError, ValueError):
+            pass
         try:
             super().process_request_thread(request, client_address)
         finally:

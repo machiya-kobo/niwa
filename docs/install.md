@@ -186,6 +186,9 @@ strips the client's own copy works too. In a container that mode needs `NIWA_TRU
 plus `git`, `openssh` and `openssl`. From `app/`, run `python3 niwa.py`. Settings come from the environment, or a file
 given with `--env-file PATH` or `NIWA_ENV_FILE` (the environment wins).
 
+**Disk and memory:** the copies of your images that Niwa serves are kept in `niwa-images` next to `NIWA_DB`, up to 200 MB (0.26.0).
+You can delete them at any time, and no backup needs them. Niwa itself runs in a container limited to 192 MB.
+
 The web UI is on `NIWA_PORT` (8080), Gemini on 1965 and Gopher on 7070. Gopher menus point at port 70 on `NIWA_HOST`
 (`NIWA_GOPHER_PUBLIC_PORT`), so map port 70 to 7070 as the example does (rootless Podman needs
 `net.ipv4.ip_unprivileged_port_start=70` or lower).

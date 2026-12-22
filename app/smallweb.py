@@ -23,7 +23,7 @@ from urllib.parse import quote, unquote
 
 import garden as garden_module
 from capped import Capped
-from images import BadImage
+from images import BadImage, Copy
 from links import URL_RE
 from vaultkit import websafe
 from garden import CALLOUT_RE, EMBED_RE, IMAGE_EXT, LINK_RE, MDIMG_RE, STAGES
@@ -323,15 +323,17 @@ class GeminiHandler(socketserver.StreamRequestHandler):
             mime = IMAGE_MIME.get(os.path.splitext(path)[1].lower())
             if full and mime:
                 try:
-                    return self.reply("20 " + mime, g.images.get(full)[0])       # the cleaned copy, or none
+                    with g.images.get(full) as copy:       # the cleaned copy, or none
+                        return self.reply("20 " + mime, copy)
                 except (BadImage, OSError):
                     pass
         return self.reply("51 not found")
 
     def reply(self, header, body=b""):
-        data = body.encode("utf-8") if isinstance(body, str) else body
         try:
-            self.wfile.write(header.encode() + b"\r\n" + data)
+            self.wfile.write(header.encode() + b"\r\n" + (body.encode("utf-8") if isinstance(body, str) else b""))
+            if isinstance(body, Copy):
+                body.pour(self.wfile)
         except (OSError, ssl.SSLError):
             pass
 
@@ -429,15 +431,16 @@ def gopher_handler(garden, timeline, host, port, allow=None):
                 full = garden.public_asset_path(sel[3:])
                 if full:
                     try:
-                        return self.send(garden.images.get(full)[0], binary=True)    # the cleaned copy, or none
+                        with garden.images.get(full) as copy:                       # the cleaned copy, or none
+                            return self.send(copy)
                     except (BadImage, OSError):
                         pass
             return self.send(menu([("3", "not found", "")]))
 
-        def send(self, payload, text_mode=False, binary=False):
+        def send(self, payload, text_mode=False):
             try:
-                if binary:
-                    self.wfile.write(payload)
+                if isinstance(payload, Copy):
+                    payload.pour(self.wfile)
                 else:
                     text = payload.replace("\r\n", "\n").replace("\n", "\r\n")
                     if text_mode:

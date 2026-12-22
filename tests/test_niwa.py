@@ -1394,8 +1394,11 @@ class SweepFixesTest(unittest.TestCase):
         import socketserver
         import capped
 
+        buffers = []
+
         class Hold(socketserver.BaseRequestHandler):
             def handle(self):
+                buffers.append(self.request.getsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF))
                 try:
                     self.request.recv(1)             # waits for a byte that never comes
                 except OSError:
@@ -1414,6 +1417,7 @@ class SweepFixesTest(unittest.TestCase):
         held = [socket.create_connection(("127.0.0.1", port), timeout=5) for _ in range(2)]
         self.addCleanup(lambda: [c.close() for c in held])
         time.sleep(0.2)
+        self.assertEqual([b for b in buffers if b > 256 << 10], [])     # a slow reader costs the system this much, not megabytes
         third = socket.create_connection(("127.0.0.1", port), timeout=5)
         self.addCleanup(third.close)
         third.settimeout(3)
@@ -6110,6 +6114,7 @@ class ImagesTest(unittest.TestCase):
 
     def test_a_file_made_to_be_slow_isnt(self):
         """Anyone can ask for a published image: the work grows with the file's size, never with its square."""
+        import images
         part = lambda marker, body: b"\xff" + bytes([marker]) + struct.pack(">H", len(body) + 2) + body
         start, scan = b"\xff\xd8" + part(0xC0, b"f" * 15), part(0xDA, b"s" * 10) + b"data"
         filling = b"\xff" * 1000000
@@ -6121,35 +6126,124 @@ class ImagesTest(unittest.TestCase):
         self.bad(start + part(0xFE, b"") * 50001 + scan + b"\xff\xd9", "too many parts")
         self.bad(png(0, *[png_part(b"tEXt")] * 50001), "too many parts")
         self.bad(b"RIFF" + struct.pack("<I", 4 + 8 * 50001) + b"WEBP" + b"VP8L\0\0\0\0" * 50001, "too many parts")
-        self.bad(b" " * (5 * 1024 * 1024 + 1), "over 5 MB", "x.svg")
+        self.bad(b"GIF89a\1\0\1\0\0\0\0" + b",\0\0\0\0\1\0\1\0\0\2\0" * 50001 + b";", "too many parts")
+        self.bad(b" " * (2 * 1024 * 1024 + 1), "over 2 MB", "x.svg")
+        ns = b'<svg xmlns="http://www.w3.org/2000/svg">%s</svg>'
+        self.bad(ns % (b"<g/>" * 100001), "too many parts", "x.svg")
+        self.bad(ns % (b"<g %s/>" % b" ".join(b'a%d=""' % i for i in range(100001))), "too many parts", "x.svg")
+        self.bad(ns % (b"<g>" * 1000 + b"</g>" * 1000), "too many parts", "x.svg")
+        began = time.time()
+        self.assertEqual(images.words("x.svg", self.clean(ns % (b"<text>a<g/>%sb</text>" % (b" " * 1000000)), "x.svg")).split(), list("abab"))
+        self.assertLess(time.time() - began, 5)
         self.bad(png() + b" " * (20 * 1024 * 1024), "over 20 MB")
 
-    def test_the_cache_cleans_once_per_content_and_keeps_to_its_size(self):
+    def test_a_copy_is_made_once_kept_on_disk_and_out_of_memory(self):
         import images
         folder = tempfile.mkdtemp(dir=TMP)
-        paths = [os.path.join(folder, n) for n in ("a.png", "copy.png", "b.png", "bad.png")]
-        for path, data in zip(paths, (png(1), png(1), png(2), b"no image")):
+        paths = [os.path.join(folder, n) for n in ("a.png", "b.png", "bad.png")]
+        for path, data in zip(paths, (png(1), png(2), b"no image")):
             with open(path, "wb") as f:
                 f.write(data)
-        cache = images.Cleaned()
-        with mock.patch.object(images, "clean", side_effect=images.clean) as clean:
+
+        def read(cache, path):
+            with cache.get(path) as copy:
+                self.assertEqual((len(copy), copy.tag), (len(png()), cache.look(path)[0]))
+                return copy.read()
+        home = os.path.join(folder, "copies")
+        os.mkdir(home)
+        for name in ("7", "mine.txt"):
+            with open(os.path.join(home, name), "w") as f:
+                f.write("from the last run, or somebody else's")
+        cache = images.Cleaned(home)
+        with mock.patch.object(images, "parts", side_effect=images.parts) as parts:
             for _ in range(3):
-                self.assertEqual(cache.get(paths[0]), cache.get(paths[1]))
-                self.assertEqual(cache.get(paths[2])[0], png(2))
+                self.assertEqual((read(cache, paths[0]), read(cache, paths[1])), (png(1), png(2)))
                 with self.assertRaises(images.BadImage):
-                    cache.get(paths[3])
-                self.assertIn("isn't a PNG", cache.look(paths[3])[1])
-            self.assertEqual(clean.call_count, 3)                                       # a refusal is remembered too
-            with ThreadPoolExecutor(8) as pool:
-                other = images.Cleaned()
-                self.assertEqual(len(set(pool.map(other.get, [paths[0]] * 8))), 1)
-            self.assertEqual(clean.call_count, 4)
+                    cache.get(paths[2])
+                self.assertIn("isn't a PNG", cache.look(paths[2])[1])
+            self.assertEqual(parts.call_count, 3)                                       # a refusal is remembered too
+            self.assertEqual(sorted(os.listdir(home)), ["1", "2", "mine.txt"])          # and what the last run left is gone
+            other, busy, most = images.Cleaned(), [0], []
+
+            def slow(name, data, real=images.parts.side_effect):
+                busy[0] += 1
+                most.append(busy[0])
+                time.sleep(0.05)
+                busy[0] -= 1
+                return real(name, data)
+            parts.side_effect = slow
+            with ThreadPoolExecutor(12) as pool:
+                got = list(pool.map(lambda p: read(other, p), paths[:2] * 6))
+            self.assertEqual((got, parts.call_count, max(most)), ([png(1), png(2)] * 6, 5, 1))      # one at a time, once each
+            parts.side_effect = ZeroDivisionError
+            broken = images.Cleaned()
+            for _ in range(3):
+                self.assertEqual(broken.look(paths[0]), ("", "Niwa can't read it"))
+            self.assertEqual(parts.call_count, 6)                                       # nor is a mistake made twice
+        os.remove(os.path.join(home, "mine.txt"))
+        os.remove(os.path.join(home, "1"))
+        self.assertEqual(read(cache, paths[0]), png(1))                                 # a copy somebody deleted
+        with open(paths[0], "wb") as f:
+            f.write(png(3))
+        self.assertEqual((read(cache, paths[0]), len(os.listdir(home)), cache.size), (png(3), 2, 2 * len(png())))
         self.assertEqual(cache.look(os.path.join(folder, "gone.png")), ("", "the file can't be read"))
-        small = images.Cleaned(room=1000)                                               # room for one of them
-        for path in paths[:3] * 3:
-            small.get(path)
-            self.assertLessEqual(small.size, 1000)
-        self.assertEqual((len(small.kept), small.size), (1, len(png()) + 500))
+        small = images.Cleaned(room=len(png()) + 10)                                    # room for one of them
+        with small.get(paths[0]) as held:
+            for path in paths[:2] * 3:
+                read(small, path)
+                self.assertEqual((len(small.kept), small.size, len(os.listdir(small.folder))), (1, len(png()), 1))
+            self.assertEqual(held.read(), png(3))                                       # one being sent isn't cut off
+
+    def test_a_copy_that_cant_be_written_is_tried_again_later(self):
+        import images
+        folder = tempfile.mkdtemp(dir=TMP)
+        path, home = os.path.join(folder, "a.png"), os.path.join(folder, "copies")
+        with open(path, "wb") as f:
+            f.write(png(1))
+        with open(home, "w"):
+            pass
+        cache = images.Cleaned(home)                                                    # a file, so no folder can be made
+        with mock.patch.object(images, "parts", side_effect=images.parts) as parts:
+            for _ in range(3):
+                self.assertEqual(cache.look(path), ("", "Niwa can't write its copy"))
+            self.assertEqual(parts.call_count, 1)
+            os.remove(home)
+            with mock.patch.object(images.time, "monotonic", return_value=time.monotonic() + 61):
+                self.assertTrue(cache.look(path)[0])
+
+    def test_the_memory_a_big_image_takes(self):
+        """0.26.0: a small container has some 100 MB to spare. A 20 MB image takes its own size once and little more, and one
+        thread does the work: each thread that did would keep memory of its own."""
+        import images
+        import tracemalloc
+        folder = tempfile.mkdtemp(dir=TMP)
+        part = lambda marker, body: b"\xff" + bytes([marker]) + struct.pack(">H", len(body) + 2) + body
+        big = 19 << 20
+        chunk = lambda kind, body: kind + struct.pack("<I", len(body)) + body + b"\0" * (len(body) % 2)
+        made = {"a.png": png(1, png_part(b"IDAT", b"x" * big)), "b.png": png(1, *[png_part(b"IDAT")] * 49000),
+                "a.jpg": b"\xff\xd8" + part(0xC0, b"f" * 15) + part(0xDA, b"s" * 10) + b"d" * big + b"\xff\xd9",
+                "a.gif": b"GIF89a\1\0\1\0\0\0\0" + (b",\0\0\0\0\1\0\1\0\0\2" + (b"\xff" + b"x" * 255) * 1500 + b"\0") * 50 + b";",
+                "a.webp": b"RIFF" + struct.pack("<I", big + 14) + b"WEBP" + chunk(b"VP8L", b"x" * (big + 1)),
+                "a.svg": b'<svg xmlns="http://www.w3.org/2000/svg">' + b'<g a="" b=""/>' * 33000 + b"</svg>"}
+        for name, data in made.items():
+            with open(os.path.join(folder, name), "wb") as f:
+                f.write(data)
+        del made
+        for name in sorted(os.listdir(folder)):
+            path, cache = os.path.join(folder, name), images.Cleaned()
+            tracemalloc.start()
+            try:
+                with ThreadPoolExecutor(10) as pool:                                    # ten ask at once
+                    tags = set(pool.map(lambda _: cache.look(path)[0], range(10)))
+                    copies = list(pool.map(lambda _: cache.get(path), range(10)))
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+            for copy in copies:
+                copy.file.close()
+            self.assertEqual(len(tags - {""}), 1, name)
+            self.assertLess(peak, 24 << 20, name)                       # beside the file itself, which is mapped (load())
+            self.assertEqual(len([t for t in threading.enumerate() if t.name.startswith("images") and t in cache.worker._threads]), 1)
 
 
 class ServedImagesTest(unittest.TestCase):
@@ -6570,7 +6664,7 @@ class BlogPromoteTest(unittest.TestCase):
         self.made.pop()
         self.image_note(("A.png", png(1)))
         self.assertEqual(self.press("Notes/Photos")[0], 200)
-        with mock.patch.object(self.bpr, "MAX_IMAGE", 60):
+        with mock.patch.object(self.bpr, "MAX_IMAGES", 60):
             self.assertEqual(self.press("Notes/Photos")[0], 409)
         self.made.append(write_note("Notes/Long.md", "---\ntitle: %s\npublish: true\n---\nx\n" % ("\u753a" * 67)))
         self.assertIn("too long for a file name", self.press("Notes/Long")[1])

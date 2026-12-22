@@ -24,6 +24,8 @@ COPY . /app
 RUN python3 -m vaultkit.verify
 
 ENV HOME=/data PYTHONDONTWRITEBYTECODE=1
+# Freed memory goes back to the system at once (glibc otherwise keeps up to 64 MB of it per thread): Niwa fits in 192 MB.
+ENV MALLOC_MMAP_THRESHOLD_=131072 MALLOC_ARENA_MAX=2
 USER 1000:1000
 EXPOSE 8080 1965 7070
 CMD ["python3", "-u", "/app/niwa.py"]

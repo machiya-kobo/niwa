@@ -85,7 +85,7 @@ Niwa refuses, and writes nothing, when:
 - the blog already has any of the files, compared without regard to case (your phone's Obsidian would treat `Washi-paper.md` and `washi-paper.md` as one file). Niwa never changes or removes a file there;
 - the note or the blog changed since the confirmation, so the draft would differ from what you saw;
 - the note isn't in the garden, or shows an image the garden doesn't have;
-- an image is over 20 MB, or two of them have the same name but for its case (`A.png` and `a.png` are one file on your phone);
+- an image is over 20 MB, all of them together are, or two of them have the same name but for its case (`A.png` and `a.png` are one file on your phone);
 - the title is too long for a file name (over 200 bytes);
 - Niwa can't read an image to its end, so it can't tell what is hidden in it. Export it again as PNG, JPEG, GIF, WebP or a plain SVG.
 

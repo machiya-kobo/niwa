@@ -205,7 +205,7 @@ def gzipped(request_headers, data, ctype, extra=()):
     with Accept-Encoding added to a Vary it already has. Nothing in a page is secret from the reader, so there is no
     BREACH to mind: the CSRF guard is the same-origin check, not a token."""
     extra = list(extra)
-    if len(data) < 1024 or not ctype.startswith(COMPRESSIBLE):
+    if isinstance(data, images.Copy) or len(data) < 1024 or not ctype.startswith(COMPRESSIBLE):
         return data, extra
     vary = [i for i, (k, _) in enumerate(extra) if k.lower() == "vary"]
     if vary:
@@ -414,6 +414,7 @@ clone_once()
 borrow_reference()
 state = State(DB, REPO)
 garden = Garden(REPO, SUBDIR, state, private=PRIVATE)
+garden.images = images.Cleaned(os.path.join(DATA_DIR, "niwa-images"))
 garden.deny = garden_mod.deny_re(SCAN_DENY)
 garden.queue_folders = QUEUE_FOLDERS
 garden._apply_private()
@@ -669,11 +670,14 @@ def asset_response(gpath, full):
     cookies and no way to post to Niwa; it never runs inside an <img>)."""
     ctype = IMAGE_TYPES.get(os.path.splitext(gpath)[1].lower())
     try:
-        body = garden.images.get(full)[0] if full and ctype else None
+        body = garden.images.get(full) if full and ctype else None
     except (images.BadImage, OSError):
         body = None
     if body is None:
         return 404, "not found\n", "text/plain", []
+    if len(body) <= GZ_BIG:                            # a bigger one goes from its file to the socket, never through memory
+        with body:
+            body = body.read()
     private = gpath[3:].startswith(NO_STORE_DIRS)      # Archive/ attachments never stay on a device
     base = {k for k, _ in websafe.base_headers()}      # send() adds those to every response itself
     extra = [h for h in websafe.asset_headers(gpath) if h[0] != "Content-Type" and h[0] not in base]
@@ -934,7 +938,11 @@ def make_handler(listener):
             for k, v in out:
                 self.send_header(k, v)
             self.end_headers()
-            if self.command != "HEAD":
+            if isinstance(data, images.Copy):
+                with data:
+                    if self.command != "HEAD":
+                        data.pour(self.wfile)
+            elif self.command != "HEAD":
                 self.wfile.write(data)
 
         def send_json(self, status, obj):
@@ -1361,7 +1369,11 @@ def make_public_handler():
             for k, v in out:
                 self.send_header(k, v)
             self.end_headers()
-            if self.command != "HEAD":
+            if isinstance(body, images.Copy):
+                with body:
+                    if self.command != "HEAD":
+                        body.pour(self.wfile)
+            elif self.command != "HEAD":
                 self.wfile.write(body)
 
         def refuse_method(self):

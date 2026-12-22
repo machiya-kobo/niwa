@@ -39,7 +39,7 @@ import images as images_mod
 import visible
 from blogpublish import Refused
 
-MAX_IMAGE = images_mod.MAX
+MAX_IMAGES = images_mod.MAX       # bytes in a draft's images together: they are all in memory until the push
 MAX_NAME = 200           # bytes in the draft's file name: file systems stop at 255, and prepare puts the date before it
 TAG = re.compile(r"[a-z0-9-]+\Z")
 SIZE = re.compile(r"\d+(?:x\d+)?\Z")              # ![[file.png|300]], ![[file.png|300x200]]: a size, not alt text
@@ -129,12 +129,11 @@ def build(note, garden, posts, deny=None):
             same = named.setdefault(unicodedata.normalize("NFC", base).casefold(), base)
             if same != base:             # one file on a phone or a Mac
                 raise Refused(409, "two of its images have the same name but for its case: %s and %s" % (same, base))
-            if os.path.getsize(full) > MAX_IMAGE:
-                raise Refused(409, "%s is over %d MB: make it smaller first" % (base, MAX_IMAGE >> 20))
-            with open(full, "rb") as f:
-                data = f.read()
             try:
-                images[base] = images_mod.clean(base, data)
+                with garden.images.get(full) as copy:
+                    if copy.size + sum(map(len, images.values())) > MAX_IMAGES:
+                        raise Refused(409, "its images are over %d MB together: make them smaller first" % (MAX_IMAGES >> 20))
+                    images[base] = copy.read()
             except images_mod.BadImage as err:
                 raise Refused(409, "Niwa can't take the hidden data out of %s: %s" % (base, err)) from None
         alt = re.sub(r"\s+", " ", (alt or "").replace("|", " ")).strip() or plain_words(base)

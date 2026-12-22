@@ -182,7 +182,7 @@ class Garden(Vault):
         self.nogon = None
         self.konbini = None
         self._public_assets, self._public_assets_key = set(), None
-        self.images = images.Cleaned()       # the only copies of the vault's images any listener serves
+        self.images = images.Cleaned()       # set by niwa.py with its folder: the only copies of the vault's images any listener serves
 
     def shown_images(self, note):
         """The vault images a note's page shows (an ![[embed]] or a Markdown image, resolved the way rendering resolves
@@ -342,7 +342,8 @@ class Garden(Vault):
         out = []
         for rel, _, full in self.drawings(note):
             try:
-                text = images.words(rel, self.images.get(full)[0])
+                with self.images.get(full) as copy:
+                    text = images.words(rel, copy.read())
             except (images.BadImage, OSError):
                 continue
             out += [(label, text, m, rel) for label, rx in checks if rx is not COMMENTS for m in rx.finditer(text)]

@@ -45,7 +45,7 @@ An Obsidian comment in the part you publish holds the note back (0.26.0): a pair
 
 Every copy of an image that leaves your vault holds only the picture (0.26.0). That's on the web, the public garden, Gemini and Gopher, and in a draft you promote. The place, camera and time a phone writes into a photo, comments, thumbnails, and a motion clip after the picture are left out. The pixels, the colors and which way up the photo is stay as they are. An SVG keeps its drawing and loses metadata, scripts and links to other files. Your own pages show the same copy, and your vault's file never changes.
 
-Niwa doesn't show an image it can't clean: a damaged file, an SVG with HTML inside, one over 20 MB (5 MB for an SVG), or a format other than PNG, JPEG, GIF, WebP and SVG. The note stays published without the picture, and its page tells you which file and why. Save the image again as a PNG or JPEG.
+Niwa doesn't show an image it can't clean: a damaged file, an SVG with HTML inside, one over 20 MB (2 MB for an SVG), one with far more parts than a real picture has, or a format other than PNG, JPEG, GIF, WebP and SVG. The note stays published without the picture, and its page tells you which file and why. Save the image again as a PNG or JPEG.
 
 The scan reads the text in an SVG the note shows, and names the file: an address in a drawing holds the note like one in the text. It can't read what a photo or a screenshot shows, so look at those before you publish.
 
