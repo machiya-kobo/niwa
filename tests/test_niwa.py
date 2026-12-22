@@ -409,6 +409,8 @@ class ReadTest(unittest.TestCase):
         self.assertIn("<h2>Offline</h2>", body)
         for gone in ("Tailscale", 'class="status', 'action="/search"'):
             self.assertNotIn(gone, body)
+        # 0.26.3: the installed app opens on the desk, which is never kept, so offline it says where the garden is
+        self.assertIn('Try Again</a><a class="button" href="/visit">Open the Garden</a>', body)
 
     def test_search_is_the_header_pill_and_the_nav_and_phone_tabs_have_no_search(self):
         for page in ("/", "/stream", "/search", "/search?q=lantern", "/nope"):
@@ -457,6 +459,10 @@ class ReadTest(unittest.TestCase):
         cfg = json.loads(sw.split("machiyaSW(", 1)[1].rsplit(");", 1)[0])
         self.assertEqual((cfg["notes"], cfg["pins"], cfg["offline"]), ({"match": "^/n/", "limit": 200}, "/api/offline", "/offline"))
         self.assertIn("/offline", cfg["precache"])
+        self.assertEqual(cfg["ahead"], ["/visit"])                                # /offline links to it: kept before it's opened
+        self.assertNotIn("/visit", cfg["precache"])                             # a 401 there would keep the worker from installing
+        self.assertFalse([p for p in cfg["network"] if re.search(p, "/visit")])
+        self.assertIsNone(call("GET", "/visit", {"Tailscale-User-Login": "owner@test"})[1]["Cache-Control"])    # published notes only
         for page in ("^/$", "^/queue$", "^/stream$", "^/signin$", "^/settings$", "^/search$"):
             self.assertIn(page, cfg["network"])                                 # owner-only or unpublished: never stored
         for page in ("/", "/queue", "/stream", "/n/Notes/Paper%20lanterns"):

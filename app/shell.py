@@ -122,10 +122,12 @@ def service_worker(app):
     """/sw.js: Machiya's shared worker core (ui/machiya-sw.js) configured for the garden. Notes (/n/) are kept for
     offline reading (the 200 most recently read; pinned ones, offline: true, for good, fetched ahead via
     /api/offline); search, settings, random, sign-in and the owner's desk, queue and stream (unpublished notes, the board)
-    are never stored, and an unpublished note's page answers no-store; the APIs are never touched."""
+    are never stored, and an unpublished note's page answers no-store; the APIs are never touched. The garden as visitors
+    see it (/visit, published notes only) is fetched ahead, so /offline can link to it."""
     return house.service_worker(VERSION, shell_urls(app), offline="/offline", bypass=["^/api/", "^/theme$"],
                                 network=NETWORK_ONLY, notes={"match": "^/n/", "limit": 200},
-                                pages=30, assetMatch=["^/a/"], assets=100, pins="/api/offline")
+                                pages=30, assetMatch=["^/a/"], assets=100, pins="/api/offline",
+                                ahead=["/visit"])
 
 
 # -- the page ------------------------------------------------------------------
@@ -202,8 +204,10 @@ def not_found(ctx, what):
 
 
 def offline(ctx, app):
-    """The precached /offline (vaultkit's offline): no status line, no search box, nothing about the network."""
-    return page(ctx, "Offline", header("", search=False, ctx=ctx) + house.offline(ROOM), status=False)
+    """The precached /offline (vaultkit's offline): no status line, no search box, nothing about the network. The desk, where
+    the installed app opens, is never kept on a device, so the page links to the garden that is (service_worker's ahead)."""
+    return page(ctx, "Offline", header("", search=False, ctx=ctx) + house.offline(ROOM, ("/visit", "Open the Garden")),
+                status=False)
 
 
 def account_section(name):
