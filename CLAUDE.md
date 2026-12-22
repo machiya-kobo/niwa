@@ -8,7 +8,7 @@ From a fresh clone (Python 3.11 or later):
 
 ```sh
 python3 -m venv .venv && .venv/bin/pip install 'markdown>=3.11' pyyaml
-.venv/bin/python -m unittest discover -s tests          # the whole suite is tests/test_niwa.py; no linter
+.venv/bin/python -m unittest discover -s tests          # nearly all of it is tests/test_niwa.py; no linter
 ```
 
 Run it on the sample vault with the [README](README.md#quickstart)'s Quickstart; `tools/quickstart-test` runs those blocks and checks their output, so keep them byte for byte. Settings are in [docs/settings.md](docs/settings.md).

@@ -3,6 +3,14 @@
 Niwa follows [SemVer](https://semver.org). Before 1.0, a new feature, a changed default or setting, or a changed API
 field is a minor bump, and a fix or wording change is a patch. Settings are listed in the README.
 
+## 0.26.2
+
+Screenshots. Nothing to set.
+
+- **Your display's serial number and name no longer leave with a picture.** A screenshot, above all one from a Mac, can carry the color profile of the display it was made on, with the display's name, its serial number and the day it was made. Until now Niwa published that profile whole. It keeps only what the colors need now, on the web, the public garden, Gemini and Gopher, in a draft you promote, and for the images inside an SVG. The colors stay the same, and so does your vault's file ([images](https://github.com/machiya-kobo/niwa/blob/main/docs/writing.md#images)).
+- **A damaged color profile is left out** and the picture stays. Browsers ignore one too.
+- **The addresses of these images changed** (`?v=…` at the end), so a browser or a proxy fetches the new copy. One that kept an old copy can still answer the old address for up to a day: clear the cache in front of your public garden after the update. A draft you promoted before keeps the image it was given.
+
 ## 0.26.1
 
 Pages you read offline. Nothing to set.

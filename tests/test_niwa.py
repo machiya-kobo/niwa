@@ -6089,6 +6089,7 @@ class ImagesTest(unittest.TestCase):
         for cut in range(8, len(png())):
             self.bad(png()[:cut], "cut short")
 
+    @mock.patch("icc.clean", bytes)                    # test_icc.py is about what is in a profile, this about its place
     def test_jpeg(self):
         part = lambda marker, body: b"\xff" + bytes([marker]) + struct.pack(">H", len(body) + 2) + body
         table, frame, icc = part(0xDB, b"q" * 65), part(0xC2, b"f" * 15), part(0xE2, b"ICC_PROFILE\0\1\1p")
@@ -6115,10 +6116,11 @@ class ImagesTest(unittest.TestCase):
         self.bad(head + colors + frame, "cut short")
         self.bad(head + colors + b";", "no picture")
 
+    @mock.patch("icc.clean", bytes)
     def test_webp(self):
         part = lambda kind, body: kind + struct.pack("<I", len(body)) + body + b"\0" * (len(body) % 2)
         riff = lambda *parts: b"RIFF" + struct.pack("<I", 4 + len(b"".join(parts))) + b"WEBP" + b"".join(parts)
-        size, icc = b"\0\0\0\1\0\0\1\0\0", part(b"ICCP", b"icc")
+        size, icc = b"\0\0\0\1\0\0\1\0\0", part(b"ICCP", b"icc.")
         frame = lambda *more: part(b"ANMF", b"p" * 16 + part(b"VP8 ", b"odd") + b"".join(more))
         dirty = riff(part(b"VP8X", b"\x2e" + size), icc, part(b"ANIM", b"a" * 6), frame(part(b"note", b"x")),
                      part(b"EXIF", b"Exif\0\0" + self.TIFF), part(b"XMP ", b"<x/>"), part(b"what", b"x"))

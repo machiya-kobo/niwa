@@ -4,8 +4,9 @@
 clean() writes the file again from the parts a browser draws from, and only those: a list of what stays, so anything
 Niwa doesn't know is left out. Gone are EXIF (the place, the camera, the time, a thumbnail), XMP, IPTC, comments, text
 chunks, and whatever follows the picture's end (a phone's motion clip or second image). The pixels aren't touched: no
-decoding, no new compression. Two things stay that aren't pixels: the color profile, and which way up the picture is, as
-the only entry of a new EXIF block, since a phone's photo would lie on its side without it.
+decoding, no new compression. Two things stay that aren't pixels. One is the color profile, written again with only what
+the colors need (icc.py): a screenshot's names the display it was made on, with its serial number. The other is which way
+up the picture is, as the only entry of a new EXIF block, since a phone's photo would lie on its side without it.
 
 An SVG is written again from its drawing: no metadata, comments, scripts, event handlers, editor's data or links to files,
 and the images inside it are cleaned too. words() is the text it still has, for the scan.
@@ -27,9 +28,12 @@ import struct
 import tempfile
 import threading
 import time
+import zlib
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from xml.parsers import expat
+
+import icc
 
 SVG, XLINK, XML = "http://www.w3.org/2000/svg", "http://www.w3.org/1999/xlink", "http://www.w3.org/XML/1998/namespace"
 
@@ -37,12 +41,13 @@ MAX = 20 * 1024 * 1024               # bytes in an image
 MAX_SVG = 2 * 1024 * 1024
 PARTS = 50000                        # chunks, segments or frames in a raster image: a real one has a few thousand at most
 SVG_PARTS = 100000                   # tags and attributes in an SVG, counted by its "<" and "="
+SVG_PROFILES = 32 * 1024 * 1024      # bytes the color profiles of the images in an SVG unpack to, together
 DEEP = 1000                          # elements inside each other in an SVG
 ROOM = 200 * 1024 * 1024             # bytes of cleaned images Cleaned keeps on disk
 AGAIN = 60                           # seconds before Niwa tries again when it couldn't write a copy
 
 PNG_HEAD = b"\x89PNG\r\n\x1a\n"
-PNG_KEEP = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"iCCP", b"cICP", b"mDCV", b"cLLI",
+PNG_KEEP = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"cICP", b"mDCV", b"cLLI",
             b"sBIT", b"bKGD", b"pHYs", b"acTL", b"fcTL", b"fdAT"}
 # JPEG segments the picture is decoded from: frames, Huffman and quantization tables, arithmetic coding, restart interval
 JPEG_KEEP = set(range(0xC0, 0xD0)) | {0xDB, 0xDC, 0xDD, 0xDE, 0xDF}
@@ -50,7 +55,7 @@ FILLING = re.compile(rb"\xff+")
 SCAN_END = re.compile(rb"\xff[^\x00\xff\xd0-\xd7]")           # the next marker: not a stuffed 0xFF or a restart
 PICTURE = re.compile(rb"\xff\xd8\xff[\xdb\xe0-\xef]")         # how a JPEG picture starts
 GAIN_MAP = re.compile(rb"hdrgm|HDRGainMap|urn:iso:std:iso:ts:21496")
-WEBP_KEEP = {b"VP8 ", b"VP8L", b"VP8X", b"ALPH", b"ANIM", b"ANMF", b"ICCP"}
+WEBP_KEEP = {b"VP8 ", b"VP8L", b"VP8X", b"ALPH", b"ANIM", b"ANMF"}
 SEP = "\x01"                          # between a namespace and a name, from expat: no XML file can hold this character
 DATA_IMAGE = re.compile(r"\s*data:image/(?:png|jpe?g|gif|webp)\s*;\s*base64\s*,(.*)\Z", re.I | re.S)
 # SVG attributes that are only numbers or ids the drawing needs: "10.1.2.3" in a path isn't an address
@@ -86,18 +91,19 @@ class Parts:
             yield view[p[0]:p[1]] if type(p) is tuple else p
 
 
-def clean(name, data):
+def clean(name, data, unpacked=None):
     """The image's bytes with only its picture."""
-    return b"".join(parts(name, data))
+    return b"".join(parts(name, data, unpacked))
 
 
-def parts(name, data):
-    """The Parts of the image's bytes that are its picture. What it is comes from its bytes, never from its name, except an SVG."""
+def parts(name, data, unpacked=None):
+    """The Parts of the image's bytes that are its picture. What it is comes from its bytes, never from its name, except an
+    SVG. unpacked, for the images in an SVG: [how many bytes of color profiles the file has so far]."""
     if len(data) > MAX:
         raise BadImage("it is over %d MB" % (MAX >> 20))
     try:
         if data[:8] == PNG_HEAD:
-            return png(data)
+            return png(data, unpacked or [0])
         if data[:2] == b"\xff\xd8":
             return jpeg(data)
         if data[:6] in (b"GIF87a", b"GIF89a"):
@@ -150,9 +156,43 @@ def upright(value):
     return b"MM\0*" + struct.pack(">IHHHIHHI", 8, 1, 0x0112, 3, 1, value, 0, 0)
 
 
+# -- the color profile -------------------------------------------------------------------------------------------------
+
+def packed(body, unpacked):
+    """The bytes of a PNG's iCCP chunk with a clean profile and a name that says nothing, or None."""
+    name = body.find(b"\0", 0, 80)         # its name, a 0, how it is packed (0 is the only way), and the packed profile
+    if name < 1 or body[name + 1:name + 2] != b"\0":
+        return None
+    try:
+        profile = zlib.decompressobj().decompress(body[name + 2:], icc.MAX)
+    except zlib.error:
+        return None
+    unpacked[0] += len(profile)
+    if unpacked[0] > SVG_PROFILES:
+        raise BadImage("it has too many parts")
+    new = icc.clean(profile)
+    return new and b"ICC profile\0\0" + zlib.compress(new, 9)
+
+
+def joined(data, pieces):
+    """The clean profile from a JPEG's segments of it, [(number, how many, start, end)] in the file's order, or None."""
+    if (sorted(p[0] for p in pieces) != list(range(1, len(pieces) + 1)) or any(p[1] != len(pieces) for p in pieces)
+            or sum(end - start for _, _, start, end in pieces) > icc.MAX):
+        return None
+    return icc.clean(b"".join(data[start:end] for _, _, start, end in sorted(pieces)))
+
+
+def split(profile):
+    """A JPEG's segments for it."""
+    step = 65535 - 2 - 14
+    count = -(-len(profile) // step)
+    return b"".join(b"\xff\xe2" + struct.pack(">H", len(piece) + 16) + b"ICC_PROFILE\0" + bytes((k + 1, count)) + piece
+                    for k in range(count) for piece in [profile[k * step:(k + 1) * step]])
+
+
 # -- the formats -------------------------------------------------------------------------------------------------------
 
-def png(data):
+def png(data, unpacked):
     out, at, seen, count = Parts(data), 8, set(), 0
     out.keep(0, 8)
     while b"IEND" not in seen:
@@ -160,10 +200,15 @@ def png(data):
         kind, end = take(data, at + 4, 4), whole(data, at, size + 12)
         if not seen and kind != b"IHDR":
             raise BadImage("it is cut short or damaged")
-        turn = turned(data[at + 8:min(end - 4, at + 65536)]) if kind == b"eXIf" and kind not in seen else 0
-        if turn:
-            body = kind + upright(turn)
-            out.add(struct.pack(">I", len(body) - 4) + body + struct.pack(">I", binascii.crc32(body)))
+        new = None
+        if kind == b"eXIf" and kind not in seen:
+            turn = turned(data[at + 8:min(end - 4, at + 65536)])
+            new = turn and upright(turn)
+        elif kind == b"iCCP" and kind not in seen:         # the first one counts, whatever it holds
+            new = packed(data[at + 8:min(end - 4, at + 65536 + icc.MAX)], unpacked)
+        if new:
+            body = kind + new
+            out.add(struct.pack(">I", len(new)) + body + struct.pack(">I", binascii.crc32(body)))
         elif kind in PNG_KEEP:
             out.keep(at, end)
         elif not kind[0] & 0x20:           # a capital first letter: the picture can't be drawn without it
@@ -179,6 +224,7 @@ def png(data):
 
 def jpeg(data):
     jfif, out, at, turn, drawn, count = b"", Parts(data), 2, None, False, 0
+    profile, spot = [], 0                  # the color profile's segments, and where in `out` the first one was
     while True:
         fill = FILLING.match(data, at)     # any number of 0xFF may come before a marker
         if not fill:
@@ -209,8 +255,12 @@ def jpeg(data):
             jfif = b"\xff\xe0\x00\x10" + body[:12] + b"\0\0"                       # its density, not its thumbnail
         elif marker == 0xE1 and body.startswith(b"Exif\0") and turn is None:
             turn = turned(body[6:])
-        elif marker == 0xE2 and body.startswith(b"ICC_PROFILE\0") or marker == 0xEE and body.startswith(b"Adobe"):
-            out.keep(at - 2, end)          # the color profile, and how Adobe's programs store the colors
+        elif marker == 0xE2 and body.startswith(b"ICC_PROFILE\0") and len(body) >= 14:
+            if not drawn:                  # later than that, nobody reads it
+                spot = spot if profile else len(out.all)
+                profile.append((body[12], body[13], at + 16, end))
+        elif marker == 0xEE and body.startswith(b"Adobe"):
+            out.keep(at - 2, end)          # how Adobe's programs store the colors
         elif not 0xE0 <= marker <= 0xEF and marker != 0xFE:
             raise BadImage("it has a part Niwa doesn't know")
         at = end
@@ -218,6 +268,9 @@ def jpeg(data):
         raise BadImage("it has no picture")
     if PICTURE.search(data, at):           # a second JPEG after the first one's end
         out.left = "an HDR gain map" if GAIN_MAP.search(data) else "a second picture"
+    new = joined(data, profile) if profile else None
+    if new:
+        out.all.insert(spot, split(new))
     exif = b"Exif\0\0" + upright(turn) if turn else b""
     out.add(b"\xff\xd9")
     out.all.insert(0, b"\xff\xd8" + jfif + (b"\xff\xe1" + struct.pack(">H", len(exif) + 2) + exif if exif else b""))
@@ -290,12 +343,19 @@ def webp(data):
     chunks, out, drawn = riff(data, 12, end, count), Parts(data), False
     exif = next((data[a:min(b, a + 65536)] for kind, a, b in chunks if kind == b"EXIF"), b"")
     turn = turned(exif[6:] if exif.startswith(b"Exif\0") else exif)
+    flags = data[chunks[0][1]] if chunks and chunks[0][0] == b"VP8X" else 0
+    a, b = next(((a, b) for kind, a, b in chunks if kind == b"ICCP"), (0, 0))              # the first one counts
+    profile = icc.clean(data[a:b]) if flags & 0x20 and b - a <= icc.MAX else None         # and none its flags don't name
     for kind, a, b in chunks:
+        if kind == b"ICCP" and profile:
+            out.add(kind + struct.pack("<I", len(profile)) + profile)
+            profile = None
         if kind not in WEBP_KEEP:
             continue
         if kind == b"VP8X":                # its flags say which other chunks there are: XMP is gone, EXIF nearly always
             head = take(data, a, 10) if b - a >= 10 else take(b"", 0, 10)
-            out.add(kind + struct.pack("<I", 10) + bytes([head[0] & ~0x0C | (0x08 if turn else 0)]) + head[1:])
+            gone = 0x0C if profile else 0x2C
+            out.add(kind + struct.pack("<I", 10) + bytes([head[0] & ~gone | (0x08 if turn else 0)]) + head[1:])
         elif kind == b"ANMF":              # a frame: 16 bytes, then chunks of its own
             whole(data, a, 16)
             inner = [(x, y) for k, x, y in riff(data, a + 16, b, count) if k in (b"ALPH", b"VP8 ", b"VP8L")]
@@ -341,6 +401,7 @@ class Drawing:
         self.out, self.open, self.skip, self.run = io.StringIO(), [], 0, []
         self.bare = False                  # has the element just opened nothing in it yet?
         self.links = False                 # is there an xlink:href?
+        self.unpacked = [0]                # bytes of color profiles, in all its images
 
     def read(self, data):
         p = expat.ParserCreate(namespace_separator=SEP)
@@ -387,7 +448,7 @@ class Drawing:
         if ":" in local:
             raise BadImage("its XML can't be read")
         if local == "href" and space in ("", XLINK):
-            value = reference(element, value)
+            value = reference(element, value, self.unpacked)
             if value is None:
                 return
         elif space not in ("", XML) or local == "content" or local.lower().startswith(("on", "data-")):
@@ -422,7 +483,7 @@ class Drawing:
         self.bare = False
 
 
-def reference(element, value):
+def reference(element, value, unpacked):
     """An href to keep, or None: a part of this drawing, a link's address, or an image inside the file, cleaned. A
     drawing shown as an image never loads another file, so the path of one would only tell where it was made."""
     if value.strip().startswith("#"):
@@ -432,7 +493,7 @@ def reference(element, value):
         if not m:
             raise BadImage("it has a file inside that isn't a PNG, JPEG, GIF or WebP image")
         try:
-            inner = clean("", base64.b64decode("".join(m.group(1).split()), validate=True))
+            inner = clean("", base64.b64decode("".join(m.group(1).split()), validate=True), unpacked)
         except binascii.Error:
             raise BadImage("an image inside it can't be read") from None
         return value[:m.start(1)] + base64.b64encode(inner).decode("ascii")
