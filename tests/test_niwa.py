@@ -3197,6 +3197,13 @@ class GardenPostsTest(unittest.TestCase):
                 ("Private.\n\n````\ncode\n```\n\n## Garden\n\nPublic.\n", 7, "never closes"),
                 ("## Garden\n\nPublic.\n\n```\ncode\n\n## Notes\n\nPrivate.\n", 9, "never closes"),
                 ("- a\n\n  ```\n  x\n\n## Garden\n\nPublic.\n\n```\ny\n```\n", 7, "never closes"),
+                ("Private.\n\n<div>\n## Garden\n\nPublic.\n", 8, "inside HTML, or right under it"),
+                ("Private.\n\n<b>\n## Garden\n\nPublic.\n</b>\n", 8, "inside HTML, or right under it"),
+                ("Private.\n\n<div>\nGarden\n---\n\nPublic.\n", 8, "looks like a Garden heading"),
+                ("Private.\n\n<div><h2>Garden</h2></div>\n\nPublic.\n", 7, "looks like a Garden heading"),
+                ("- Private.\nGarden\n---\n\nPublic.\n", 6, "looks like a Garden heading"),
+                ("Private.\n\n1. ## Garden\n\nPublic.\n", 7, "looks like a Garden heading"),
+                ("Private.\n\n-\n\t\n  ```\n- \n## Garden\n\nPublic.\n```\n", 9, "may belong to the empty list item"),
                 ("<!--\n## Garden\nPrivate.\n-->\nPrivate.\n", 6, "inside an HTML comment")):
             n = self.note("Notes/Unsure.md", front + body)
             self.assertFalse(n.published, body)
@@ -3217,7 +3224,8 @@ class GardenPostsTest(unittest.TestCase):
         # what isn't in doubt stays as it was
         for body in ("No heading.\n\n```\nnever closed\n", "#garden\n\nA tag, not a heading.\n", "The garden\n===\n\nx\n",
                      "# The Garden \U0001f331\n\n## Garden notes\n\nx\n", "# Garden \U0001f331\n\nIts title.\n",
-                     "```\n## Garden\n```\n", "Text.\n\n    ## Garden\n"):
+                     "```\n## Garden\n```\n", "Text.\n\n    ## Garden\n", "~~~\nGarden\n---\n<h2>Garden</h2>\n~~~\n", "- Garden\n---\n",
+                     "Use `<h2>Garden</h2>`.\n", "-\n\n  text\n"):
             self.assertEqual(g.sections.cut(front + body), (None, ""), body)
         self.assertEqual(g.sections.cut(front + "# Garden\n\nWelcome.\n"), (front + "Welcome.\n", ""))      # its own title
 

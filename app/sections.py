@@ -4,7 +4,8 @@ cut() reads the note's blocks as CommonMark (and Obsidian) does, as far as they 
 quotes and list items with what belongs to them, paragraphs and the lines that go on with them, code fences, indented
 code, HTML blocks, and both kinds of heading ("## Name" and an underlined line). Only "## Garden", at the start of its
 line and outside all of those, starts the section. When the note looks as if it has a Garden section that cut() can't be
-sure of, it says why, and garden.py holds the note: publishing it could publish what the author kept outside.
+sure of, it says why, and garden.py holds the note: publishing it could publish what the author kept outside. So a note
+publishes whole only when no line outside code reads as a Garden heading.
 
 Obsidian's %% comments %% are taken out first, from the whole note, so none is cut in two. The part itself keeps those that
 stand in it: the scan holds a note for them.
@@ -31,6 +32,8 @@ NO_SPACE = re.compile(r"#{2,6}[^\s#]|#{1,6}[^\S \t]")                   # "##Gar
 # What the page shows as a heading and nobody takes for one: "#tag", and "- item" or "> quote" over a rule
 PLAIN = re.compile(r"\s*(?:#[^\s#]|>|(?:[-*+]|\d{1,9}[.)])\s)")
 HTML_HEAD = re.compile(r"<h[1-6][^>]*>(.*?)</h[1-6]\s*>", re.I)
+HTML_HEADS = re.compile(r"<h[1-6][^<>]*>([^<]*(?:<(?!/?h[1-6])[^<]*)*)</h[1-6]", re.I)
+BEFORE = re.compile(r"(?:[\s>]|[-*+]\s|\d{1,9}[.)]\s)*")                  # what a list or a quote puts before a line's text
 COMMENT = re.compile(r"<!--.*?-->", re.S)
 # A link definition on one line, the plain ones only: a paragraph of nothing else is no text, so a line under it
 # underlines nothing. One this doesn't know counts as text, and so as a heading, which only ends a section early
@@ -57,6 +60,20 @@ def garden_like(name):
     """Is this a heading named Garden once its decoration is off (bold, an emoji, a colon, a block id, a tag)?"""
     name = re.sub(r"<[^>]*>|\{[^}]*\}|\s\^[\w-]+\s*$", "", name)
     return re.sub(r"[\W_]+", "", name).lower() == "garden"
+
+
+def reads_garden(lines, i):
+    """Does line i read as a Garden heading on its own, whatever stands around it?"""
+    text = lines[i].strip()
+    rest = text[BEFORE.match(text).end():]
+    found = hash_heading(rest)
+    if found and garden_like(found[1]) or NO_SPACE.match(rest) and garden_like(rest):
+        return True
+    if rest[:1] == "<" and any(garden_like(m.group(1)) for m in HTML_HEADS.finditer(rest)):
+        return True
+    under = lines[i + 1].strip(" \t\r>") if i + 1 < len(lines) else ""
+    text = text.lstrip("> \t")
+    return bool(UNDERLINE.match(under)) and not PLAIN.match(text) and garden_like(text)
 
 
 def hash_heading(text):
@@ -88,15 +105,25 @@ class Outline:
         self.para = None             # the open paragraph: (its first line, the texts of its lines)
         self.code = None             # the open code fence: (character, length, first line)
         self.html = None             # the open HTML block: (what ends it, first line)
+        self.coded = set()           # the lines of code
+        self.bare = None             # after a list item with nothing in it and an empty line: how far its text would be indented
         for i, line in enumerate(lines):
             self.read(i, line.expandtabs(4).rstrip(" \r"))
         self.leave()
+        self.missed()
 
     # -- one line ------------------------------------------------------------------------------------------------------
 
     def read(self, i, line):
         at, depth = self.follow(line)
         inside = depth == len(self.boxes)
+        if at + spaces(line, at) >= len(line):
+            if not inside and self.boxes[depth][0]:
+                self.bare = at + self.boxes[depth][0]
+        elif self.bare is not None:
+            if len(line) - len(line.lstrip(" >")) >= self.bare:
+                self.doubt(i, "line %d may belong to the empty list item above it")
+            self.bare = None
         if self.code or self.html:
             if inside:
                 return self.go_on(i, line, at)
@@ -107,6 +134,7 @@ class Outline:
             rest = line[at + gap:]
             if gap >= 4:
                 if self.para is None:
+                    self.coded.add(i)
                     return self.close(depth)       # indented code
                 if not inside:
                     self.doubt(i, "the indented line %d runs into the list or quote above it")
@@ -185,6 +213,7 @@ class Outline:
         """A line of the open code fence or HTML block."""
         text = line[at:].lstrip(" ")
         if self.code:
+            self.coded.add(i)
             char, length, _ = self.code
             if spaces(line, at) <= 3 and len(text) >= length and not text.strip(char):
                 self.code = None
@@ -245,6 +274,14 @@ class Outline:
         if found and garden_like(found[1]) or html and garden_like(html.group(1)) or \
                 NO_SPACE.match(rest) and garden_like(rest):
             self.note(i)
+
+    def missed(self):
+        """A last look, at each line alone: one outside code that reads as a Garden heading starts the section, is the
+        note's title, or is in doubt, however its block was read."""
+        mine = {i for i, level, name, own in self.marks if own and (name == "garden" or self.is_title(i, level))}
+        for i in range(len(self.lines)):
+            if self.odd is None and i not in mine and i not in self.coded and reads_garden(self.lines, i):
+                self.note(i)
 
     def is_title(self, i, level):
         return level == 1 and not any(l.strip() for l in self.lines[:i])
@@ -358,6 +395,9 @@ def cut(text):
     line_no = lambda i: head.count("\n") + 1 + whole.count("\n", 0, origin(starts[i], True))
     if out.comment is not None:
         return None, "the Garden heading on line %d is inside an HTML comment" % line_no(out.comment)
+    if out.odd is not None and lines[out.odd][:1] == "#" and (hash_heading(lines[out.odd]) or (0, ""))[1].lower() == "garden":
+        return None, ("the Garden heading on line %d is inside HTML, or right under it with no empty line between, so it "
+                      "doesn't start the section" % line_no(out.odd))
     if out.odd is not None:
         return None, ('line %d looks like a Garden heading, but only one written as "## Garden", at the start of its '
                       'line, starts the section' % line_no(out.odd))
@@ -366,6 +406,9 @@ def cut(text):
     if out.broken is not None:
         return None, out.broken[1] % line_no(out.broken[0]) + ", so where the Garden section starts and ends isn't certain"
     if not any(own and name == "garden" for _, _, name, own in out.marks):
+        for i in sorted(out.coded & page_headings(body)[0].keys()):
+            if reads_garden(lines, i):
+                return None, "the page shows line %d as a Garden heading and Obsidian shows it as code" % line_no(i)
         return None, ""
     hidden = [m.span() for m in COMMENT.finditer(body)]
     known = {i for i, _, _, _ in out.marks}
