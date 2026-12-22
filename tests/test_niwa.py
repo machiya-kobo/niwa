@@ -3345,6 +3345,25 @@ class VisibleTest(unittest.TestCase):
         self.assertNotIn("<span", gem)
         self.assertNotIn("<a ", gem)
 
+    def test_a_comment_that_never_closes_is_nowhere(self):
+        import blogpromote
+        import stream
+        write_note("Notes/Veiled.md", "---\ntitle: Veiled\npublish: true\n---\nFirst words.\n\n%% " + self.HID + "\n\n## More\n\n"
+                   + self.HID + " to the end.\n")
+        niwa.garden.revision += "x"
+        self.assertFalse(niwa.garden.get("Notes/Veiled").published)                 # held first
+        self.n = published_anyway("Notes/Veiled")
+        self.assertTrue(self.n.published)
+        said = {**self.channels(), "feed": niwa.feed.rss("https://g.example", "Niwa", "", niwa.feed.notes(niwa.garden)),
+                "stream": repr(stream.build(niwa.garden, links=None)), "description": self.n.description}
+        for name, text in said.items():
+            self.assertNotIn(self.HID, text, name)
+            self.assertNotIn("%%", text, name)
+        for name in ("web", "gemini", "gopher", "search text", "draft"):
+            self.assertIn("First words", said[name], name)
+        self.assertEqual(niwa.gmodern.find(niwa.garden, self.HID), [])
+        self.assertIn(("error", "obsidian-comment"), [f[1:3] for f in blogpromote.build(self.n, niwa.garden, []).found])
+
     def test_the_search_the_feed_the_stream_and_the_images_too(self):
         import stream
         self.assertEqual(niwa.gmodern.find(niwa.garden, self.HID), [])
