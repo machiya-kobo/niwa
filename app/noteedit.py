@@ -1,7 +1,7 @@
 """The one edit Niwa makes to a note's file: a frontmatter line set, added or removed, every other byte as it was.
 
-vaultkit's edit_front works on decoded text with "\\n" line ends, as the garden reads a note; this does the same edit (its
-key_extent and yaml_scalar) on the file's own lines, so a note written with "\\r\\n" keeps it, on the changed line too.
+The same edit as vaultkit's edit_front (its key_extent and yaml_scalar), on the file's own lines: it also takes a note whose
+body isn't UTF-8 or whose lines end in "\\r", and refuses a key written twice instead of choosing one.
 """
 import re
 
@@ -88,8 +88,8 @@ def edit(data, scalars, any_encoding=False):
     front = front or [opening[len(bare(opening)):]]             # emptied: "---" twice in a row isn't front matter
     out = (opening + "".join(front) + rest).encode("utf-8", "surrogateescape")
     if not took(out, scalars, before, rest, any_encoding):
-        raise EditError(422, "Niwa can't set %s in this note's front matter as it is written (a quoted key, or keys in "
-                             "braces, for example): change it in your editor. Nothing was changed" % " and ".join(scalars))
+        raise EditError(422, "Niwa can't set %s in this note's front matter as it is written (keys in braces, for "
+                             "example): change it in your editor. Nothing was changed" % " and ".join(scalars))
     return out
 
 

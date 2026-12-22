@@ -820,6 +820,15 @@ class NogonSignInTest(unittest.TestCase):
         self.assertEqual(as_("/api/suggestions", dict(self.LOGIN, **{"X-Access-Token": "wrong"}))[0], 401)
         self.assertEqual(as_("/api/status", {})[0], 200)                # the probe stays open
 
+    def test_the_owners_status_names_the_notes_that_cant_be_read(self):
+        path = write_note("Notes/Nodate.md", "---\ntitle: No date\ndate: 2026-02-30\npublish: true\n---\nA note.\n")
+        self.addCleanup(lambda: (os.remove(path), setattr(niwa.garden, "revision", niwa.garden.revision + "x")))
+        self.helper.sessions[self.SID] = "owner"
+        self.assertIn("Notes/Nodate.md", json.loads(as_("/api/status", self.cookie())[2])["skipped"])
+        self.assertNotIn("skipped", json.loads(as_("/api/status", {})[2]))
+        self.assertFalse(niwa.garden.get("Notes/Nodate").published)       # no front matter, so nothing says publish
+        self.assertEqual(as_("/n/Notes/Paper lanterns".replace(" ", "%20"), self.cookie())[0], 200)
+
     def test_the_tailscale_fallback_only_when_nobody_answers_with_a_banner(self):
         self.helper.down = True
         status, headers, body = as_("/", dict(self.LOGIN, **self.PAGE))
@@ -837,8 +846,10 @@ class NogonSignInTest(unittest.TestCase):
             self.assertEqual(as_("/", dict(self.LOGIN, **self.PAGE))[0], 200)    # from the proxy: as before
         self.helper.down = False
         self.helper.off = True                                          # Nogon's user handling is off: the check says so
-        status, _, body = as_("/", dict(self.cookie(), **dict(self.LOGIN, **self.PAGE)))
+        status, _, body = as_("/", dict(self.LOGIN, **self.PAGE))
         self.assertEqual((status, "machiya-banner" in body), (200, True))
+        for who in (self.cookie(), {"X-Access-Token": self.TOKEN}, {"Authorization": "Bearer " + self.SID}):
+            self.assertEqual(as_("/", dict(who, **dict(self.LOGIN, **self.PAGE)))[0], 503)   # not a browser for certain
 
     def test_sign_out_is_same_origin_only_ends_the_session_and_clears_the_cookie(self):
         self.helper.sessions[self.SID] = "owner"
@@ -864,6 +875,22 @@ class NogonSignInTest(unittest.TestCase):
         self.assertEqual(as_("/api/suggest", dict(self.cookie(), Origin="http://evil.test"), json_body=body)[0], 403)
         self.assertEqual(as_("/api/suggest", dict(self.cookie(), Origin=BASE), json_body=body)[0], 404)   # past the gate
         self.assertEqual(as_("/api/suggest", {"X-Access-Token": self.TOKEN}, json_body=body)[0], 404)
+
+    def test_a_cookie_needs_the_same_origin_whatever_the_id_in_it_is(self):
+        """0.26.0: a browser sends the shared cookie with any site's post, also when an app's id is in it."""
+        for kind in ("app", None, "browser"):
+            self.helper.sessions, self.helper.kinds = {self.SID: "owner"}, {self.SID: kind}
+            niwa.NOGON_AUTH.cache.clear()
+            for route, how in (("/api/suggest", {"json_body": {"path": "Notes/No-Such-Note"}}),
+                               ("/meta", {"data": {"rel": "Notes/No-Such-Note.md", "growth": "budding"}})):
+                for origin in ({}, {"Origin": "http://evil.test"}):
+                    status, _, body = as_(route, dict(self.cookie(), **origin), **how)
+                    self.assertEqual(status, 403, (kind, route, origin))
+                    self.assertIn("cross-site", body)
+            own = dict(self.cookie(), Origin=BASE)
+            self.assertEqual(as_("/api/suggest", own, json_body={"path": "Notes/No-Such-Note"})[0], 404)
+            status, _, body = as_("/meta", own, {"rel": "Notes/No-Such-Note.md", "growth": "budding"})
+            self.assertEqual("only the owner" in body, kind != "browser", kind)            # an app isn't the owner's browser
 
     def test_only_the_owners_browser_makes_the_owners_writes_a_token_reads_and_suggests(self):
         """0.25.1: every token of the owner's account is the owner to nogonauth, so the owner's writes look at how the
@@ -945,10 +972,11 @@ class NogonSignInTest(unittest.TestCase):
                                "application/json")
         self.assertEqual((status, json.loads(body)["prefs"]["text_size"]), (200, "xlarge"))
         self.assertEqual(self.helper.account["text_size"], "xlarge")
-        self.helper.tokens[self.TOKEN] = "owner"                                   # a client's token needs no Origin
-        status, _, body = call("PUT", "/api/prefs", {"X-Access-Token": self.TOKEN}, json.dumps(put).encode(),
-                               "application/json")
-        self.assertEqual(status, 200)
+        self.helper.tokens[self.TOKEN] = "owner"                                   # a token only reads: the helper's 403
+        status, headers, body = call("PUT", "/api/prefs", {"X-Access-Token": self.TOKEN}, json.dumps(put).encode(),
+                                     "application/json")
+        self.assertEqual((status, json.loads(body)), (403, {"error": "this token only reads"}))
+        self.assertIn("application/json", headers["Content-Type"])
         self.assertEqual(self.helper.calls[-1][2]["X-Access-Token"], self.TOKEN)
         self.assertNotIn("X-Machiya-Session", self.helper.calls[-1][2])
         self.helper.down = True                                                    # the helper gone: the tailnet login still
@@ -1032,6 +1060,7 @@ class FakeHelper:
 
     def __init__(self, test):
         self.calls, self.sessions, self.tokens = [], {}, {}
+        self.kinds = {}                         # what an id is, when it isn't a browser's; None: a helper that doesn't say
         self.down = self.off = False
         self.account = {}                       # the account's preferences, as /v1/prefs and /v1/check keep them
         self.code, self.rsid, self.back = "mhc_" + "C" * 43, "mhr_" + "R" * 43, ""
@@ -1048,6 +1077,8 @@ class FakeHelper:
             if not (self.sessions.get(headers.get("X-Machiya-Session")) or self.tokens.get(headers.get("X-Access-Token"))):
                 return 401, b"{}"
             if method == "PUT":
+                if not self.sessions.get(headers.get("X-Machiya-Session")):
+                    return 403, b'{"error": "this token only reads"}'
                 for k, v in json.loads(data)["prefs"].items():
                     self.account.pop(k, None) if v is None else self.account.__setitem__(k, v)
                 self.rev += 1
@@ -1056,7 +1087,7 @@ class FakeHelper:
             headers = headers or {}
             if headers.get("X-Machiya-Code") != self.code or not headers.get("X-Machiya-State"):
                 return 401, b"{}"
-            self.sessions[self.rsid] = "owner"
+            self.sessions[self.rsid], self.kinds[self.rsid] = "owner", "room"
             return 200, json.dumps({"session": self.rsid, "username": "owner", "user_id": 1, "max_age": 3600,
                                     "return": self.back}).encode()
         if path == "/v1/signout":
@@ -1067,7 +1098,10 @@ class FakeHelper:
         headers = headers or {}
         user = self.sessions.get(headers.get("X-Machiya-Session")) or self.tokens.get(headers.get("X-Access-Token"))
         if user:
-            return 200, json.dumps({"username": user, "user_id": 1, "prefs": self.account, "room": BASE}).encode()
+            sid = headers.get("X-Machiya-Session")
+            kind = self.kinds.get(sid, "browser") if self.sessions.get(sid) else "token"
+            return 200, json.dumps({"username": user, "user_id": 1, "prefs": self.account, "room": BASE,
+                                    **({"kind": kind} if kind else {})}).encode()
         return 401, b"{}"
 
 
@@ -2640,17 +2674,21 @@ class WriteTest(unittest.TestCase):
                 (b"title: A\npublish: true\npublish: true\n", off, "has 2 publish lines (line 3, line 4)"),
                 (b"publish: true\ntitle: A\n\"publish\": true\n", off, "has 2 publish lines (line 2, line 4)"),
                 (b"title: A\ngrowth: budding\ngrowth: seedling\n", dict(path="/meta", growth="evergreen"), "has 2 growth lines"),
-                (b"title: A\n\"publish\": true\n", off, "can&#x27;t set publish"),
-                (b"title: A\npublish : true\n", off, "can&#x27;t set publish"),
-                (b"{title: A, publish: true}\n", off, "can&#x27;t set publish"),
-                (b"title: \"A\npublish: false\n  b\"\n", on, "can&#x27;t set publish")):
+                (b"{title: A, publish: true}\n", off, "keys to edit|it isn&#x27;t one key a line|can&#x27;t set publish"),
+                (b"title: A\npublish: &a true\nx: *a\n", on, "aliases")):
             data = b"---\r\n" + front + b"---\nBody.\n"
             status, body, now = self.edited(data, **form)
             self.assertIn(status, (409, 422), front)
             self.assertIn("Not Saved", body)
-            self.assertIn(why, body)
+            self.assertTrue(any(w in body for w in why.split("|")), body)
             self.assertEqual(now, data)
         self.assertEqual(len(niwa.state.load_events()), events)
+        for line in (b'"publish": true', b"publish : true"):                      # vaultkit 0.44 finds these as YAML does
+            status, _, now = self.edited(b"---\r\ntitle: A\r\n" + line + b"\r\n---\r\nBody.\n", **off)
+            self.assertEqual((status, now), (302, b"---\r\ntitle: A\r\npublish: false\r\n---\r\nBody.\n"))
+        text = b"---\ntitle: \"A\n  publish: false\n  b\"\n"                           # and never one inside a title
+        status, _, now = self.edited(text + b"---\nBody.\n", **on)
+        self.assertEqual((status, now), (302, text + b"publish: true\n---\nBody.\n"))
         # an acknowledgement isn't kept either
         data = b"---\ntitle: A\npublish: true\npublish: true\n---\nAt 192.168.1.20.\n"
         full = os.path.join(niwa.garden.root, "Notes", "Bytes.md")
@@ -2689,21 +2727,21 @@ class WriteTest(unittest.TestCase):
         show = lambda: subprocess.run(["git", "--git-dir", REMOTE, "show", "HEAD:personal/Notes/Latin.md"],
                                       capture_output=True).stdout
         self.assertEqual(show(), latin.replace(b"true", b"false"))
-        # an edit upstream to the same lines: upstream's copy stays, and the sync goes on
+        # an edit upstream to the same lines: both are merged, the odd byte and the line end as they were
         self.assertEqual(req("/publish", {"rel": "Notes/Latin.md", "on": "0"})[0], 302)
         git(work, "pull", "-q", "origin", "HEAD")
         path = os.path.join(niwa.garden.root, "Notes", "Latin.md")
         with open(path, "wb") as f:
-            f.write(latin.replace(b"true", b"null"))
+            f.write(latin.replace(b"true\n", b"false\nsummary: Ours\n"))
         with open(os.path.join(work, "personal", "Notes", "Latin.md"), "wb") as f:
-            f.write(latin.replace(b"true", b"no"))
+            f.write(latin.replace(b"true\n", b"false\nx: 1\n"))
         git(work, "commit", "-q", "-am", "upstream")
         git(work, "push", "-q", "origin", "HEAD")
         self.sync()
-        self.assertEqual(show(), latin.replace(b"true", b"no"))
+        self.assertEqual(show(), latin.replace(b"true\n", b"false\nx: 1\nsummary: Ours\n"))
+        git(work, "pull", "-q", "origin", "HEAD")
         git(work, "rm", "-q", "personal/Notes/Latin.md")
         git(work, "commit", "-q", "-m", "gone")
-        git(work, "pull", "-q", "--no-rebase", "origin", "HEAD")
         git(work, "push", "-q", "origin", "HEAD")
         self.sync()
 
@@ -2730,13 +2768,13 @@ class WriteTest(unittest.TestCase):
     def test_an_unpublish_a_conflict_undid_is_made_again(self):
         """0.26.0: the pull keeps upstream's copy of a note it can't merge, still public. Niwa unpublishes it again before
         the garden reads it, on top of upstream's change, and forgets it only once the remote has it."""
-        rel, note = "Notes/Undone.md", b"---\ntitle: Undone\npublish: true\n---\ncaf\xe9\n"
+        rel, note = "Notes/Undone.md", b"---\rtitle: Undone\rpublish: true\r---\rcaf\xe9\r"
         self.addCleanup(lambda: (self.upstream(rel, None), self.sync()))
         self.upstream(rel, note)
         self.sync()
         self.assertEqual(req("/publish", {"rel": rel, "on": "0"})[0], 302)
         self.assertIn(rel, niwa.state.unpublishing())
-        theirs = note.replace(b"publish: true\n", b"publish: true\nsummary: Theirs\n")
+        theirs = note.replace(b"publish: true\r", b"publish: true\rsummary: Theirs\r")
         self.upstream(rel, theirs)
         seen, index = [], niwa.garden.index
 
@@ -2783,8 +2821,7 @@ class WriteTest(unittest.TestCase):
         self.sync()
         self.assertEqual(req("/publish", {"rel": rel, "on": "0"})[0], 302)
         self.assertNotIn("still public", req("/")[1])
-        twice = note.replace(b"publish: true\n", b"publish: true\ntags: [a]\npublish: true\n")
-        self.upstream(rel, twice)
+        self.upstream(rel, b"---\n{title: Stuck, publish: true}\n---\nx\n")
         with mock.patch.object(sys, "stdout", io.StringIO()) as out:
             self.sync()
             self.sync()
@@ -2793,7 +2830,7 @@ class WriteTest(unittest.TestCase):
         self.assertIn("still public: your Unpublish was undone", req("/")[1])
         page = req("/n/Notes/Stuck")[1]
         self.assertIn("<b>Still public</b>: you unpublished this note", page)
-        self.assertIn("has 2 publish lines (line 3, line 5)", page)
+        self.assertIn("it isn&#x27;t one key a line", page)
         self.assertIn(">Unpublish</button>", page)
         self.upstream(rel, note)                                                 # one line again: Niwa finishes the job
         for _ in range(3):

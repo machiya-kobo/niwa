@@ -6,7 +6,7 @@
 - `GET /feed.xml`: RSS 2.0 of the published notes, the 50 most recently tended first (title, link, summary; never an unpublished note, the queue, `Archive/` or a private folder). Behind the same gate as the pages; every page links it in its head and footer.
 - `GET /api/suggestions[?days=60]`: the open suggestions, newest first (`days` 1 to 365), as `{"suggestions": [{"path", "reason", "agent", "date"}], "days"}`; same access as the pages.
 - `GET /api/changelog`: `app/CHANGELOG.md` as `text/markdown` (ETag, 304; 404 without the file), open like `/api/status`, for the stack's landing page.
-- `GET /api/status`: version, [vaultkit](https://github.com/machiya-kobo/machiya/blob/main/docs/vaultkit.md), head, notes, published, sync, konbini, nogon, links, ready, error, auth, blog (`"off"`, or whether its last fetch worked; 0.22.0) (`nogon` was `hister` before 0.19.0, and both until 0.20.0). Open to anyone for monitoring; only the owner sees the Konbini and Nogon addresses and their errors, and the blog's fetched heads and error, whether Publish is on (`publish`) and how the last read of its publish cards went (`publish_state`; 0.23.0), and credentials in a remote URL are never shown.
+- `GET /api/status`: version, [vaultkit](https://github.com/machiya-kobo/machiya/blob/main/docs/vaultkit.md), head, notes, published, sync, konbini, nogon, links, ready, error, auth, blog (`"off"`, or whether its last fetch worked; 0.22.0) (`nogon` was `hister` before 0.19.0, and both until 0.20.0). Open to anyone for monitoring; only the owner sees the Konbini and Nogon addresses and their errors, and the blog's fetched heads and error, the notes Niwa couldn't read or index, each with why (`skipped`; 0.26.0), whether Publish is on (`publish`) and how the last read of its publish cards went (`publish_state`; 0.23.0), and credentials in a remote URL are never shown.
 
 The public garden (`NIWA_PUBLIC_PORT`) answers only `GET` and `HEAD` on `/`, `/n/…` (published notes; anything else
 is 404), `/t/…`, `/tags`, `/stream`, `/search` (60 a minute per address; behind a proxy every visitor shares the
@@ -28,7 +28,7 @@ suggests and gets the full `/api/status`. Agents send their token as `Authorizat
 them in the garden's events; without it an event says `api`, never `web`.
 
 Publishing, unpublishing and staging edit the note's front matter, and Niwa reads the edit back before it writes it
-(0.25.1). When it wouldn't do exactly what was asked (two `publish` lines, a quoted key, a note that isn't UTF-8), nothing
+(0.25.1). When it wouldn't do exactly what was asked (two `publish` lines, keys in braces, a note that isn't UTF-8), nothing
 is written and the answer, 409 or 422, says what to fix. Unpublishing works on a note whose body isn't UTF-8. Niwa remembers an
 Unpublish until the vault's remote has it (0.26.0): when a change made elsewhere at the same time undoes it, or the note
 moved, Niwa makes it again, and when it can't, the desk and the note's page say the note is still public, and why.

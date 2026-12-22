@@ -620,9 +620,7 @@ def on_pull(head):
 
 
 class NoteSync(GitSync):
-    """vaultkit's GitSync, with a conflicting edit's files read by their bytes: line ends kept, and a note that isn't
-    UTF-8 left as upstream has it (logged) instead of failing every pull. Every pull also checks the Unpublishes that
-    upstream didn't have yet (settle)."""
+    """vaultkit's GitSync, where every pull also checks the Unpublishes that upstream didn't have yet (settle)."""
 
     def pull(self):
         with self.lock:
@@ -630,14 +628,6 @@ class NoteSync(GitSync):
             if done:
                 settle()
             return done
-
-    def blob(self, rev, rel):
-        r = subprocess.run(["git", "-C", self.repo, "show", "%s:%s" % (rev, rel)], capture_output=True, timeout=60)
-        try:
-            return r.stdout.decode("utf-8") if r.returncode == 0 else None
-        except UnicodeDecodeError:
-            print("sync: %s isn't UTF-8: its edit can't be merged" % rel, flush=True)
-            return None
 
 
 sync = NoteSync(REPO, AUTHOR, [SUBDIR or ".", EVENTS_DIR], events_dir=EVENTS_DIR, label="garden",
@@ -1231,8 +1221,8 @@ def make_handler(listener):
                     raise WriteError(403, "cross-site post refused")
                 if IDENTITY is not None and self.who().principal.via == "session" and not self.same_origin():
                     raise WriteError(403, "cross-site post refused")       # a cookie rides along on any site's post
-                if NOGON_AUTH is not None and self.hres().principal.via == "nogon" and not self.same_origin():
-                    raise WriteError(403, "cross-site post refused")       # the machiya_sso cookie does too
+                if NOGON_AUTH is not None and self.hres().from_cookie and not self.same_origin():
+                    raise WriteError(403, "cross-site post refused")       # so does the sign-in's, whoever's id is in it
                 actor, agent = self.actor(), self.agent()
                 by_browser = self.browser_owner()         # None without the Nogon sign-in
                 program = by_browser is False or IDENTITY is not None and \
@@ -1464,6 +1454,7 @@ def status(owner=False):
         konbini = {"on": garden.konbini.enabled(), "ok": not garden.konbini.error}
         nogon_status = {"on": True, "ok": not nogon.error} if nogon else "off"
     return {"version": VERSION, "vaultkit": vk_verify.version().split(" - ")[0], "head": sync.head(),
+            **({"skipped": garden.skipped} if owner else {}),          # {path: why}: notes the index left out or read in part
             "notes": len(garden.notes), "published": len(garden.published()), "sync": sync_status,
             "konbini": konbini, "nogon": nogon_status, "links": links.last_run, "ready": bool(garden.revision),
             "error": redact(sync.error) or None, "auth": AUTH,
