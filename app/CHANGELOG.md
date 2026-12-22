@@ -3,6 +3,15 @@
 Niwa follows [SemVer](https://semver.org). Before 1.0, a new feature, a changed default or setting, or a changed API
 field is a minor bump, and a fix or wording change is a patch. Settings are listed in the README.
 
+## 0.26.1
+
+Pages you read offline. Nothing to set.
+
+- **A slow connection no longer shows "Offline".** A page you hadn't opened before showed the offline page when it took longer than 2.5 seconds, as when a phone's VPN is waking up. Niwa waits for it now, and says "Offline" only when the connection fails.
+- **A note that is no longer published doesn't stay readable offline.** Once its address has answered "Not Found", the copy on that device goes.
+- **Try Again** on the offline page opens the page you asked for. It went to the home page.
+- vaultkit 0.44.1 → 0.44.2. After the update, an open page shows "New Version · Reload" once.
+
 ## 0.26.0
 
 The second half of the security review: images, and what happens when something goes wrong. Nothing to set. A note may be held back for a new reason: the scan finds more, and Niwa is stricter about where a Garden section ends. Its page says why.
