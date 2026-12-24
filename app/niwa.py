@@ -350,7 +350,7 @@ def prefs_store():
 
 
 IMAGE_TYPES = websafe.ASSET_TYPES      # the images a note can show (an SVG included, which asset_headers sandboxes)
-STATIC_TYPES = {"niwa.css": "text/css", "niwa.js": "text/javascript", "mermaid.min.js": "text/javascript",
+STATIC_TYPES = {"niwa.css": "text/css", "niwa.js": "text/javascript", "forms-sw.js": "text/javascript", "mermaid.min.js": "text/javascript",
                 "machiya.css": "text/css", "machiya.js": "text/javascript",       # machiya.*: the vendored shared UI
                 "machiya-sw.js": "text/javascript"}
 NO_STORE_DIRS = ("Archive/",)          # never kept on a device: their pages are Cache-Control: no-store

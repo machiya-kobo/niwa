@@ -463,6 +463,8 @@ class ReadTest(unittest.TestCase):
         cfg = json.loads(sw.split("machiyaSW(", 1)[1].rsplit(");", 1)[0])
         self.assertEqual((cfg["notes"], cfg["pins"], cfg["offline"]), ({"match": "^/n/", "limit": 200}, "/api/offline", "/offline"))
         self.assertIn("/offline", cfg["precache"])
+        own = re.search(r'importScripts\("(/static/forms-sw\.js\?v=[0-9a-f]+)"\);\nmachiyaSW', sw).group(1)     # 0.26.4: Niwa's part
+        self.assertIn('req.method !== "POST"', req(own)[1])
         self.assertEqual(cfg["ahead"], ["/visit"])                                # /offline links to it: kept before it's opened
         self.assertNotIn("/visit", cfg["precache"])                             # a 401 there would keep the worker from installing
         self.assertFalse([p for p in cfg["network"] if re.search(p, "/visit")])

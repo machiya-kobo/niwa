@@ -37,7 +37,44 @@ if (document.body.dataset.offline !== undefined) {
     const mins = Math.max(1, Math.round((Date.now() - at) / 60000));
     when = mins < 60 ? mins + " min ago" : mins < 1440 ? Math.round(mins / 60) + " h ago" : Math.round(mins / 1440) + " d ago";
   }
-  banner("offline", "<span><b>Offline.</b> Niwa can't be reached right now; this is a saved copy" + (when ? " from " + when : "") + ".</span>");
+  banner("offline", "<span><b>Offline.</b> Niwa can't be reached right now; this is a saved copy" + (when ? " from " + when : "") + ".</span>"
+    + '<a href="">Try Again</a>');
+}
+// Forms that change something need the server. On a saved copy their buttons are off. On a page that lost its connection
+// since, a press leaves everything as it was: static/forms-sw.js answers for the server that didn't.
+function needsConnection(form, more = "") {
+  let el = $(".needs", form);
+  if (!el) {
+    el = document.createElement("small");
+    el.className = "needs";
+    el.setAttribute("role", "status");
+    form.append(el);
+  }
+  el.textContent = "Needs a connection" + more;
+}
+if (document.body.dataset.offline !== undefined) {
+  const off = () => {
+    for (const form of $$('form[method="post"]')) {
+      const on = $$("button:not([type=button]):enabled", form);
+      for (const b of on) b.disabled = true;
+      if (on.length) needsConnection(form);
+    }
+  };
+  off();
+  new MutationObserver(off).observe(document.body, { childList: true, subtree: true });   // Settings, results put away
+} else if ("serviceWorker" in navigator && !isPublic) {
+  let pressed = null;
+  document.addEventListener("submit", (ev) => { if (ev.target.method === "post") pressed = ev.target; }, true);
+  navigator.serviceWorker.addEventListener("message", (ev) => {
+    const form = pressed;
+    if (ev.data?.type !== "NOT_SENT" || !form?.isConnected || new URL(form.action).pathname !== ev.data.path) return;
+    ev.ports[0]?.postMessage("shown");
+    const said = ". Niwa didn't answer, so this may not have gone through. Try again when you're back online.";
+    if (form.closest("details:not([open])")) {                 // Sign Out: its menu closed with the press
+      $(".banner.offline")?.remove();
+      banner("offline", "<span><b>Needs a connection</b>" + said + "</span>").scrollIntoView({ block: "center" });
+    } else needsConnection(form, said);
+  });
 }
 const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
 const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;

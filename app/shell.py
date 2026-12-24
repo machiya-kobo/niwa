@@ -63,7 +63,7 @@ def _hash(name):
         return "0"
 
 
-STATIC_V = {n: _hash(n) for n in ("niwa.css", "niwa.js")}
+STATIC_V = {n: _hash(n) for n in ("niwa.css", "niwa.js", "forms-sw.js")}
 STATIC_V.update(house.UI_VERSION)            # machiya.css / machiya.js / machiya-sw.js: the shared UI's own hashes
 VERSION = hashlib.sha1("".join(sorted(STATIC_V.values())).encode()).hexdigest()[:10]
 
@@ -123,8 +123,9 @@ def service_worker(app):
     offline reading (the 200 most recently read; pinned ones, offline: true, for good, fetched ahead via
     /api/offline); search, settings, random, sign-in and the owner's desk, queue and stream (unpublished notes, the board)
     are never stored, and an unpublished note's page answers no-store; the APIs are never touched. The garden as visitors
-    see it (/visit, published notes only) is fetched ahead, so /offline can link to it."""
-    return house.service_worker(VERSION, shell_urls(app), offline="/offline", bypass=["^/api/", "^/theme$"],
+    see it (/visit, published notes only) is fetched ahead, so /offline can link to it. static/forms-sw.js is Niwa's own
+    part: a form that can't reach the server leaves its page as it was."""
+    return house.service_worker(VERSION, shell_urls(app), imports=[static_url("forms-sw.js")], offline="/offline", bypass=["^/api/", "^/theme$"],
                                 network=NETWORK_ONLY, notes={"match": "^/n/", "limit": 200},
                                 pages=30, assetMatch=["^/a/"], assets=100, pins="/api/offline",
                                 ahead=["/visit"])

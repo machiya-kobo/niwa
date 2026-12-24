@@ -22,5 +22,5 @@
 - `app/writer.py` — the garden's writes; `app/noteedit.py` — the frontmatter edit they make, on the file's own bytes
 - `app/konbini.py` — the optional board client
 - `app/vaultkit/` — **vendored** from machiya-kobo/machiya (`tools/vendor-vaultkit <tag>`; the build fails if it's edited), with the shared UI in `app/vaultkit/ui/` (`machiya.css`, `machiya.js`, served at `/static/`)
-- `app/static/` — `niwa.css`/`niwa.js` (the garden's own room, loaded after machiya.css/js), Mermaid (MIT), icons; the service worker is the vendored `app/vaultkit/ui/machiya-sw.js`
+- `app/static/` — `niwa.css`/`niwa.js` (the garden's own room, loaded after machiya.css/js), `forms-sw.js` (Niwa's part of the service worker: a form that can't reach the server leaves its page as it was), Mermaid (MIT), icons; the rest of the service worker is the vendored `app/vaultkit/ui/machiya-sw.js`
 - `tests/` — see each test file's docstring
