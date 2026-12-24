@@ -5,7 +5,7 @@
 ARG NOGON_VERSION=v0.22.0
 FROM ghcr.io/asciimoo/nogon:${NOGON_VERSION}@sha256:d1b427c7f876e64e6212e000df60d33c2e418b60372582b56cfee719eafd4107 AS nogon
 
-FROM public.ecr.aws/docker/library/python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
+FROM public.ecr.aws/docker/library/python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
 
 # markdown >= 3.11: older ones run out of memory on one note under Python 3.13 (vaultkit refuses them at import).
 RUN apt-get update \

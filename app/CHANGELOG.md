@@ -5,11 +5,13 @@ field is a minor bump, and a fix or wording change is a patch. Settings are list
 
 ## 0.26.4
 
-Two fixes for buttons that seemed to do nothing. Nothing to set.
+Buttons that seemed to do nothing. Nothing to set.
 
 - **Publish says at the top why it stopped.** When the check finds something, the note's page starts with "Not published yet: 1 warning", each finding, and the button that goes on. They were at the end of the note, off a phone's screen. Review opens the same page. What the check looks for, and what you have to accept, hasn't changed.
 - **Without a connection, a button says so.** On a saved copy, Save, Unpublish and the other buttons that need the server are off and say "Needs a connection", and the Offline line has Try Again. Sign Out stays on: without a connection it still clears the pages kept on this device, and says so. If the connection drops while a page is open, a press leaves the page as it is, with what you typed, and says it may not have gone through. An installed app showed the browser's error page, with no way back.
-- After the update, an open page shows "New Version · Reload" once.
+- **Escape in the Rooms menu keeps your place on the keyboard.** It goes back to the button that opened the menu. Before, the next Tab started at the top of the page.
+- vaultkit 0.44.3 → 0.44.4. After the update, an open page shows "New Version · Reload" once.
+- The base image is pinned to its current digest.
 
 ## 0.26.3
 
