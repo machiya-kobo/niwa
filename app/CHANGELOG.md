@@ -3,6 +3,14 @@
 Niwa follows [SemVer](https://semver.org). Before 1.0, a new feature, a changed default or setting, or a changed API
 field is a minor bump, and a fix or wording change is a patch. Settings are listed in the README.
 
+## 0.26.4
+
+Two fixes for buttons that seemed to do nothing. Nothing to set.
+
+- **Publish says at the top why it stopped.** When the check finds something, the note's page starts with "Not published yet: 1 warning", each finding, and the button that goes on. They were at the end of the note, off a phone's screen. Review opens the same page. What the check looks for, and what you have to accept, hasn't changed.
+- **Without a connection, a button says so.** On a saved copy, Save, Unpublish and the other buttons that need the server are off and say "Needs a connection", and the Offline line has Try Again. If the connection drops while a page is open, a press leaves the page as it is, with what you typed, and says it may not have gone through. An installed app showed the browser's error page, with no way back.
+- After the update, an open page shows "New Version · Reload" once.
+
 ## 0.26.3
 
 Small fixes on a phone. Nothing to set.
