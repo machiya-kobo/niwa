@@ -41,8 +41,10 @@ if (document.body.dataset.offline !== undefined) {
     + '<a href="">Try Again</a>');
 }
 // Forms that change something need the server. On a saved copy their buttons are off. On a page that lost its connection
-// since, a press leaves everything as it was: static/forms-sw.js answers for the server that didn't.
-function needsConnection(form, more = "") {
+// since, a press leaves everything as it was: static/forms-sw.js answers for the server that didn't. Sign Out stays on
+// everywhere: machiya.js first empties the copies kept on this device, which needs no server.
+const SIGNOUT = 'form[action="/signout"], form.signout';
+function needsConnection(form, said = "Needs a connection") {
   let el = $(".needs", form);
   if (!el) {
     el = document.createElement("small");
@@ -50,11 +52,20 @@ function needsConnection(form, more = "") {
     el.setAttribute("role", "status");
     form.append(el);
   }
-  el.textContent = "Needs a connection" + more;
+  el.textContent = said;
+}
+function keptCopies() {                                          // how many pages and files the worker keeps; null: it didn't say
+  return new Promise((ok) => {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = (ev) => ok(ev.data.notes + ev.data.pages + ev.data.assets);
+    navigator.serviceWorker.controller?.postMessage({ type: "OFFLINE_STATS" }, [ch.port2]);
+    setTimeout(() => ok(null), 2000);
+  });
 }
 if (document.body.dataset.offline !== undefined) {
   const off = () => {
     for (const form of $$('form[method="post"]')) {
+      if (form.matches(SIGNOUT)) continue;
       const on = $$("button:not([type=button]):enabled", form);
       for (const b of on) b.disabled = true;
       if (on.length) needsConnection(form);
@@ -62,18 +73,29 @@ if (document.body.dataset.offline !== undefined) {
   };
   off();
   new MutationObserver(off).observe(document.body, { childList: true, subtree: true });   // Settings, results put away
-} else if ("serviceWorker" in navigator && !isPublic) {
+}
+if ("serviceWorker" in navigator && !isPublic) {
   let pressed = null;
   document.addEventListener("submit", (ev) => { if (ev.target.method === "post") pressed = ev.target; }, true);
-  navigator.serviceWorker.addEventListener("message", (ev) => {
+  navigator.serviceWorker.addEventListener("message", async (ev) => {
     const form = pressed;
     if (ev.data?.type !== "NOT_SENT" || !form?.isConnected || new URL(form.action).pathname !== ev.data.path) return;
     ev.ports[0]?.postMessage("shown");
-    const said = ". Niwa didn't answer, so this may not have gone through. Try again when you're back online.";
-    if (form.closest("details:not([open])")) {                 // Sign Out: its menu closed with the press
+    let what = "Needs a connection.", unsure = "this may not have gone through";
+    const out = form.matches(SIGNOUT);
+    if (out) {
+      delete form.dataset.cleared;                             // machiya.js's mark: the next press empties the copies again
+      unsure = "you may still be signed in";
+      if (await keptCopies() === 0) {
+        what = "The pages kept on this device are gone.";
+        for (const n of $$("[data-offline-count]")) n.textContent = "Nothing saved yet";       // Settings, as machiya.js says it
+      }
+    }
+    const more = ` Niwa didn't answer, so ${unsure}. Try again when you're back online.`;
+    if (form.closest(out ? "details" : "details:not([open])")) {          // Sign Out: its menu closed with the press
       $(".banner.offline")?.remove();
-      banner("offline", "<span><b>Needs a connection</b>" + said + "</span>").scrollIntoView({ block: "center" });
-    } else needsConnection(form, said);
+      banner("offline", "<span><b>" + what + "</b>" + more + "</span>").scrollIntoView({ block: "center" });
+    } else needsConnection(form, what + more);
   });
 }
 const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);

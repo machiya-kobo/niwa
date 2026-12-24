@@ -83,9 +83,9 @@ mark.found-error { background: color-mix(in srgb, var(--red) 28%, transparent); 
   background: color-mix(in srgb, var(--mark) 10%, transparent); }
 .unready mark.found-error { --mark: var(--red); }
 .needs { color: var(--fg2); font-size: var(--fs-s); }      /* niwa.js: at a form's button, when there is no connection */
+.item .needs { display: block; margin-top: 6px; }          /* Settings' Sign Out */
 .qpub .needs { display: block; max-width: 24em; margin-top: 6px; }
 @media (min-width: 761px) { .qpub:has(.needs) { text-align: right; } .qpub .needs { text-align: left; } }     /* the button stays put */
-.signout .needs { display: block; padding: 0 var(--sp-2) var(--sp-1); }
 .dentry .utext { color: var(--fg2); margin-left: 6px; }
 .words { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
 .words.long { color: var(--orange); }

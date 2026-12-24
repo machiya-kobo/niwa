@@ -30,6 +30,10 @@ NOTES = {
 }
 SHADE, WASHI = "/n/Notes/Shade%20sizes", "/n/Notes/Washi%20paper"
 NEEDS = "Needs a connection"
+GONE = "The pages kept on this device are gone."
+UNSURE = "Niwa didn't answer, so you may still be signed in. Try again when you're back online."
+# as with NIWA_AUTH=nogon, which needs a sign-in service: the Rooms menu has a Sign Out row
+SERVE = "import sys; sys.path.insert(0, sys.argv[1]); import niwa; niwa.shell.SIGNIN = True; niwa.main()"
 
 
 class Niwa:
@@ -59,7 +63,7 @@ class Niwa:
         self.start()
 
     def start(self):
-        self.server = subprocess.Popen([sys.executable, os.path.join(ROOT, "app", "niwa.py")], env=self.env,
+        self.server = subprocess.Popen([sys.executable, "-c", SERVE, os.path.join(ROOT, "app")], env=self.env,
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(150):
             try:
@@ -137,13 +141,13 @@ class Browser:
         self.niwa.stop()
         self.page.reload()
         self.assertIsNotNone(self.page.get_attribute("body", "data-offline"))
-        posts = self.page.locator('form[method="post"] button')
+        posts = self.page.locator('form[method="post"]:not(.signout) button')
         self.assertGreaterEqual(posts.count(), 2)                              # Save and Unpublish
         for i in range(posts.count()):
             self.assertTrue(posts.nth(i).is_disabled(), posts.nth(i).inner_text())
-        for form in self.page.locator('form[method="post"]').all():
+        for form in self.page.locator('form[method="post"]:not(.signout)').all():
             self.assertIn(NEEDS, form.inner_text())
-        # one that joins the page later (Settings' Sign Out, the results put away) is off too
+        # one that joins the page later (the results put away) is off too
         self.page.evaluate("document.querySelector('main').insertAdjacentHTML('beforeend', "
                            "'<form id=late method=post action=/x><button>Late</button></form>')")
         self.page.wait_for_selector("#late button:disabled")
@@ -186,6 +190,67 @@ class Browser:
             save.click()                                                       # and then it arrives, whole
         self.assertEqual(self.page.url, self.niwa.base + SHADE)
         self.assertEqual(self.page.locator(".nmeta .stage").inner_text(), "Evergreen")
+
+    def kept(self):
+        """How many pages and files the service worker keeps on this device."""
+        return self.page.evaluate("""async () => {
+            let n = 0;
+            for (const name of ["notes-v1", "pages-v1", "assets-v1"])
+                if (await caches.has(name)) n += (await (await caches.open(name)).keys()).length;
+            return n;
+        }""")
+
+    def sign_out(self):
+        self.page.locator(".tabbar summary", has_text="Rooms").click()
+        self.page.locator(".tabbar").get_by_role("button", name="Sign Out").click(no_wait_after=True)
+
+    def test_sign_out_on_a_saved_copy_clears_what_this_device_keeps(self):
+        self.open(WASHI)
+        self.open(SHADE)
+        self.niwa.stop()
+        self.page.reload()
+        self.assertIsNotNone(self.page.get_attribute("body", "data-offline"))
+        self.assertGreaterEqual(self.kept(), 2)
+        self.sign_out()
+        self.page.locator(".banner", has_text=GONE + " " + UNSURE).wait_for()
+        self.assertEqual(self.kept(), 0)
+        self.assertEqual(self.page.url, self.niwa.base + SHADE)
+        for path in (SHADE, WASHI):                                            # neither can be read here any more
+            self.page.goto(self.niwa.base + path)
+            self.page.get_by_role("heading", name="Offline").wait_for()
+
+    def test_sign_out_when_the_connection_drops_clears_them_too(self):
+        self.open(SHADE)
+        self.niwa.stop()
+        self.assertGreaterEqual(self.kept(), 1)
+        self.sign_out()
+        self.page.locator(".banner", has_text=GONE + " " + UNSURE).wait_for()
+        self.assertEqual(self.kept(), 0)
+        self.assertEqual(self.page.url, self.niwa.base + SHADE)
+        # kept again by another tab, say: the next press clears again
+        self.page.evaluate("caches.open('notes-v1').then((c) => c.put('/n/x', new Response('x')))")
+        self.assertEqual(self.kept(), 1)
+        self.page.evaluate("document.querySelector('.banner').remove()")
+        self.sign_out()
+        self.page.locator(".banner", has_text=GONE).wait_for()
+        self.assertEqual(self.kept(), 0)
+        self.niwa.start()
+        self.sign_out()                                                        # and then it reaches the server
+        self.page.wait_for_url("**/signout")
+
+    def test_sign_out_doesnt_say_theyre_gone_when_they_arent(self):
+        self.open(SHADE)
+        self.niwa.stop()
+        self.page.evaluate("""() => {                                          // the worker never hears of it
+            const send = ServiceWorker.prototype.postMessage;
+            ServiceWorker.prototype.postMessage = function (msg, ...rest) {
+                if (msg.type !== "CLEAR_OFFLINE") send.call(this, msg, ...rest);
+            };
+        }""")
+        self.sign_out()
+        self.page.locator(".banner", has_text=NEEDS + ". " + UNSURE).wait_for()
+        self.assertGreaterEqual(self.kept(), 1)
+        self.assertEqual(self.page.get_by_text(GONE).count(), 0)
 
 
 class ChromiumTest(Browser, unittest.TestCase):
