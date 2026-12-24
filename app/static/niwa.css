@@ -71,6 +71,17 @@ article.note .nhead h1 { margin: 10px 0 2px; font-size: var(--fs-xxl); line-heig
 .owner .pubform { margin: var(--sp-2) 0 var(--sp-5); }
 mark.found { background: color-mix(in srgb, var(--orange) 28%, transparent); color: inherit; border-radius: 3px; padding: 0 2px; }
 mark.found-error { background: color-mix(in srgb, var(--red) 28%, transparent); }
+/* what the check found, over a note that isn't in the garden (gmodern.note): the text in a card's colours, the marks' own
+   behind it; the contrast test checks both */
+.unready { margin: var(--sp-1) 0 var(--sp-3); }
+.unready h2 { margin: 0; font-size: var(--fs-l); color: var(--menu-fg, var(--fg)); }
+.unready .preview { margin: 2px 0 var(--sp-2); font-size: var(--fs-s); }
+.unready .pubform { margin: 0; }
+.unready ul.checks li { color: var(--fg2); margin: 4px 0; overflow-wrap: anywhere; }
+.unready ul.checks b { color: var(--chip); }
+.unready mark.found { --mark: var(--orange); color: var(--menu-fg, var(--fg)); box-shadow: inset 0 -2px 0 var(--mark);
+  background: color-mix(in srgb, var(--mark) 10%, transparent); }
+.unready mark.found-error { --mark: var(--red); }
 .dentry .utext { color: var(--fg2); margin-left: 6px; }
 .words { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
 .words.long { color: var(--orange); }

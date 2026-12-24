@@ -180,6 +180,10 @@ def note(ctx, base, g, n, cards, checks=None, cited=(), promote=None):
         '<p class="preview"><b>Held back</b>: %s, so it is not in the garden. Only you can see this page.</p>'
         % ("where its Garden section is isn&rsquo;t certain" if n.rel in g.unclear else "the scan found errors")
         if held else '<p class="preview"><b>Preview</b>: not published. Only you can see this page.</p>')
+    asks = not public and not n.published and to_accept(checks)
+    if asks:            # what the check found and the button that goes on, first: a press on Publish is answered in sight
+        banner = '<section class="card unready" id="findings"><h2>Not published yet: %s</h2>%s%s</section>' % (
+            counted(asks), banner if held else '<p class="preview">Only you can see this page.</p>', publish_form(ctx, base, n, checks, g.hold_digest(n), hits))
     stuck = g.still_public().get(n.rel) if not public else None
     if stuck:
         banner = ('<p class="preview"><b>Still public</b>: you unpublished this note %s, but a change made elsewhere put it '
@@ -229,7 +233,8 @@ def note(ctx, base, g, n, cards, checks=None, cited=(), promote=None):
                 for r in recs if web_url(r["url"]))
             rel_links.append(section("Links", "", '<ul class="garden-list plain linklist">%s</ul>' % rows))
     tend = "" if public else ('<section class="gsec owner" id="tend"><h3 class="sechead">Tend</h3>%s%s%s</section>'
-                              % (meta_form(base, n, g), publish_form(ctx, base, n, checks, g.hold_digest(n), hits),
+                              % (meta_form(base, n, g), '<p class="pubform"><span>Not published yet: <a href="#findings">%s'
+                                 '</a></span></p>' % counted(asks) if asks else publish_form(ctx, base, n),
                                  promote_block(base, n, promote)))
     main = ('<main class="garden"><article class="note">%s<header class="nhead">%s'
             '<p class="nmeta">%s<br>%s</p></header><div class="nbody is-garden">%s</div></article>%s%s</main>'
@@ -253,12 +258,23 @@ def highlight(html, hits):
     return "".join(part if part.startswith("<") else rx.sub(mark, part) for part in re.split(r"(<[^>]*>)", html))
 
 
-def publish_label(checks):
-    """What the Publish button accepts: 'Publish with 1 error and 1 warning'."""
+def to_accept(checks):
+    """The findings a Publish accepts: the errors and the warnings."""
+    return [c for c in (checks or ()) if c[0] in ("error", "warn")]
+
+
+def counted(checks):
+    """'1 error and 2 warnings', or "" for neither."""
     errs = sum(1 for s, _ in checks if s == "error")
     warns = sum(1 for s, _ in checks if s == "warn")
     said = ["%d %s%s" % (n, word, "" if n == 1 else "s") for n, word in ((errs, "error"), (warns, "warning")) if n]
-    return "Publish with " + " and ".join(said) if said else "Publish to garden"
+    return " and ".join(said)
+
+
+def publish_label(checks):
+    """What the Publish button accepts: 'Publish with 1 error and 1 warning'."""
+    said = counted(checks)
+    return "Publish with " + said if said else "Publish to garden"
 
 
 def words_label(g, n):
@@ -291,7 +307,7 @@ def publish_form(ctx, base, n, checks=None, ack="", hits=()):
         return ('<form class="pubform" method="post" action="%s/publish"><input type="hidden" name="rel" value="%s">'
                 '<input type="hidden" name="on" value="0"><span>In the garden.</span> '
                 '<button type="submit" class="quiet">Unpublish</button></form>' % (base, e(n.rel)))
-    pending = [c for c in (checks or ()) if c[0] in ("error", "warn")]
+    pending = to_accept(checks)
     return ('<form class="pubform" method="post" action="%s/publish"><input type="hidden" name="rel" value="%s">'
             '<input type="hidden" name="on" value="1"><input type="hidden" name="confirm" value="%s">%s%s'
             '<button type="submit">%s</button></form>'
@@ -552,9 +568,9 @@ def to_tend(g, day=None):
 def tend_row(base, n, why):
     chips = "".join('<span class="chip chk-%s">%s</span>' % ({"error": "err"}.get(sev, sev), e(what)) for sev, what in why)
     return ('<li class="card qrow"><div class="qmain"><a class="title" href="%s/n/%s">%s</a>'
-            '<div class="meta">%s%s</div></div><div class="qacts"><a class="button" href="%s/n/%s#tend">%s</a></div></li>'
+            '<div class="meta">%s%s</div></div><div class="qacts"><a class="button" href="%s/n/%s%s</a></div></li>'
             % (base, quote(n.slug), e(n.title), stage_badge(n.stage), chips, base, quote(n.slug),
-               "Review" if why[0][0] == "error" else "Tend"))
+               '">Review' if why[0][0] == "error" else '#tend">Tend'))      # an error is told at the top of the note
 
 
 def intro_published(g):

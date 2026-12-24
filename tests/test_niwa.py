@@ -254,6 +254,10 @@ class ReadTest(unittest.TestCase):
                     panel = v.get(t + "-panel", v["menu-muted"] if t in ("muted", "comment") else v["menu-fg"])
                     if palettes.contrast(panel, v["card"]) < palettes.minimum(mode, t):
                         failures.append("%s %s: --%s on a card" % (key, mode, t))
+                for t in ("orange", "red"):                                             # a finding marked on a card (.unready)
+                    marked = palettes.mix(v[t + "-panel"], v["card"], 10)
+                    if palettes.contrast(v["menu-fg"], marked) < 4.5:
+                        failures.append("%s %s: a finding's text on its --%s mark" % (key, mode, t))
                 hover = v["green-hover"]                                                # the hovered pill (vaultkit 0.27.4)
                 if palettes.contrast(hover, palettes.mix(hover, v["hl"], palettes.HOVER_MIX)) < 4.5:
                     failures.append("%s %s: a hovered pill's --green-hover on its %d%% fill over --hl" % (key, mode, palettes.HOVER_MIX))
@@ -3025,6 +3029,37 @@ class SimplerPagesTest(unittest.TestCase):
             rule = re.search(r"ul\.checks b \{([^}]*)\}", f.read()).group(1)
         self.assertNotIn("uppercase", rule)                                 # the labels read as written
 
+    def test_what_the_check_found_and_the_button_come_first(self):
+        """0.26.4: above the note, once, whether you pressed Publish or opened it; what the button sends is as before."""
+        path = write_note("Notes/Risky top.md", "---\ntitle: Risky top\n---\nMail me@example.com.\n")
+        try:
+            for status, page in (req("/publish", {"rel": "Notes/Risky top.md", "on": "1"}), req("/n/Notes/Risky%20top")):
+                self.assertEqual(status, 200)
+                self.assertFalse(niwa.garden.get("Notes/Risky top").published)
+                block = page[page.index('id="findings"'):page.index("<h1")]                 # before the note's title
+                self.assertIn("Not published yet: 1 warning", block)
+                self.assertIn('<li class="chk-warn"><b>Warning</b>: email address: <mark class="found found-warn">me@example.com</mark>', block)
+                self.assertIn('<input type="hidden" name="confirm" value="1">', block)
+                self.assertIn('<button type="submit">Publish with 1 warning</button>', block)
+                self.assertEqual(page.count('action="/publish"'), 1)                        # one way on, not two
+                self.assertIn('<a href="#findings">1 warning</a>', page[page.index('id="tend"'):])
+            with open(path, "w") as f:
+                f.write("---\ntitle: Risky top\npublish: true\n---\nThe NAS is at 10.0.0.12.\n")
+            niwa.garden.revision += "x"
+            _, page = req("/n/Notes/Risky%20top")                                           # held back: the same block
+            block = page[page.index('id="findings"'):page.index("<h1")]
+            for want in ("Not published yet: 1 error", "Held back", 'name="ack" value="%s"' % niwa.garden.hold_digest(
+                    niwa.garden.get("Notes/Risky top")), "Publish with 1 error"):
+                self.assertIn(want, block)
+            desk = req("/")[1]
+            self.assertIn('<a class="button" href="/n/Notes/Risky%20top">Review</a>', desk)  # Review opens it at the top
+        finally:
+            os.remove(path)
+            niwa.garden.revision += "x"
+            niwa.sync.commit()
+        for page in (req("/n/MOC/Crafts")[1], req("/n/Notes/Paper%20lanterns")[1]):           # published; clean
+            self.assertNotIn('id="findings"', page)
+
     def test_the_queue_reviews_with_a_link_and_publishes_clean_notes_with_a_button(self):
         path = write_note("Notes/Risky three.md", "---\ntitle: Risky three\n---\nThe NAS is at 10.0.0.13.\n")
         try:
@@ -4217,7 +4252,7 @@ class HoldTest(unittest.TestCase):
         self.assertFalse(niwa.garden.get("Notes/Box").published)
         desk = req("/")[1]
         tend = desk[desk.index('id="tend"'):desk.index('id="ready"')]
-        self.assertIn('<a class="button" href="/n/Notes/Box#tend">Review</a>', tend)      # held back: tended first
+        self.assertIn('<a class="button" href="/n/Notes/Box">Review</a>', tend)      # held back: tended first
         self.assertLess(tend.index("Box notes"), tend.index('<li class="card qrow">', tend.index("Box notes")) if
                         tend.count('<li class="card qrow">') > 1 else len(tend))
         self.assertIn('<span class="chip chk-err">held back: 1 finding</span>', tend)
